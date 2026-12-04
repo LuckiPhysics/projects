@@ -6,8 +6,6 @@
 <title>Sub Coverage – Demo</title>
 <meta name="robots" content="noindex">
 <meta name="color-scheme" content="light only">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
 <style>
 :root{
   --bg:#F4F5F7; --surface:#FFFFFF; --ink:#1D2433; --muted:#5B6475; --line:#DCE0E7;
@@ -36,7 +34,7 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
 .mail .body ul{margin:6px 0;padding-left:20px}
 .mail .body a{color:var(--maroon)}
 body{margin:0;background:var(--bg);color:var(--ink);
-  font:17px/1.45 "Atkinson Hyperlegible",-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+  font:17px/1.45 "Segoe UI",-apple-system,system-ui,Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-text-size-adjust:100%}
 header{background:var(--surface);border-top:5px solid var(--maroon);border-bottom:1px solid var(--line);padding:14px 18px 0}
 .top{max-width:760px;margin:0 auto;display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
 h1{font-size:1.3rem;margin:0}
@@ -222,6 +220,11 @@ tr.me td{background:var(--gold-soft);font-weight:700}
 .drow .cov{grid-column:2;font-size:.92rem}
 .drow .cov .bk{color:var(--muted)}
 .dnone{color:var(--muted);font-size:.9rem;padding:4px 0}
+/* A change shown right away while Google confirms it */
+.saving{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-weight:700;font-size:.88rem}
+.saving::before{content:"";width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--muted);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.is-saving{opacity:.65}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);max-width:92%;background:var(--ink);color:var(--surface);
   padding:12px 18px;border-radius:8px;font-size:.95rem;display:none;z-index:9}
 #toast.err{background:var(--maroon)}
@@ -282,8 +285,8 @@ var Utilities={
 var MailApp={sendEmail:function(o){DEMO_MAIL.unshift({to:o.to,subject:o.subject,html:o.htmlBody,from:o.name,replyTo:o.replyTo||'',at:new Date()});}};
 var ScriptApp={getService:function(){return{getUrl:function(){return '#';}};}};
 var DEMO_PROPS={};
-var PropertiesService={getScriptProperties:function(){return{getProperty:function(k){return DEMO_PROPS[k]||null;},setProperty:function(k,v){DEMO_PROPS[k]=v;}};}};
-var LockService={getScriptLock:function(){return{waitLock:function(){},releaseLock:function(){}};}};
+var PropertiesService={getScriptProperties:function(){return{getProperty:function(k){return DEMO_PROPS[k]||null;},setProperty:function(k,v){DEMO_PROPS[k]=v;},deleteProperty:function(k){delete DEMO_PROPS[k];}};}};
+var LockService={getScriptLock:function(){return{waitLock:function(){},tryLock:function(){return true;},releaseLock:function(){}};}};
 
 /** @OnlyCurrentDoc */
 // Sub Coverage Tracker, created by M. Lucki (built with Claude)
@@ -378,15 +381,31 @@ function onOpen() {
     .addToUi();
 }
 
-function doGet() {
-  return HtmlService.createHtmlOutputFromFile('Index')
+// The page is sent with its data already inside, so opening the app is one trip to Google, not two.
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  let boot = { claim: p.claim ? { slot: String(p.claim), kind: String(p.kind || 'Full') } : null };
+  // An email button only needs that one period, so it skips building the whole app's data.
+  // The rest loads in the background while the teacher reads the confirm screen.
+  try { if (boot.claim) boot.claimData = getClaimData(boot.claim.slot); else boot.data = getAppData(); }
+  catch (err) { boot.error = String(err && err.message || err); }
+  const t = HtmlService.createTemplateFromFile('Index');
+  t.boot = JSON.stringify(boot).replace(/</g, '\\u003c');
+  return t.evaluate()
     .setTitle('Sub Coverage')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
+// Editing the sheet by hand (roster, calendar, settings, schedules) clears the app's memory of it,
+// so the change shows up on the next tap.
+function onEdit(e) {
+  try { forgetSaved_(); } catch (err) {}
+}
+
 /* ---------- Small helpers ---------- */
 
-function tz_() { return Session.getScriptTimeZone(); }
+let TZ_ = null;
+function tz_() { return TZ_ || (TZ_ = Session.getScriptTimeZone()); }
 function fmtDate_(d) { return Utilities.formatDate(d, tz_(), 'yyyy-MM-dd'); }
 function today_() { return fmtDate_(new Date()); }
 function nowStr_() { return Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd HH:mm'); }
@@ -408,10 +427,20 @@ function normDate_(v) {
   return '';
 }
 
+// Saves happen one at a time. The lock is held only for the save itself (and queuing its emails).
+// If fn returns a function, that runs after the lock is let go: rebuilding the page's data takes
+// a while, and nobody else's save should wait on it.
 function withLock_(fn) {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
-  try { return cached_(fn); } finally { lock.releaseLock(); }
+  return cached_(() => {
+    const lock = LockService.getScriptLock();
+    if (!lock.tryLock(15000)) throw new Error('Someone else is saving right now. Please try again in a moment.');
+    let out;
+    try {
+      out = fn();
+      if (flushOutbox_()) CACHE_.kick = true;   // Outbox rows are written while still holding the lock
+    } finally { lock.releaseLock(); }
+    return typeof out === 'function' ? out() : out;
+  });
 }
 
 // Speed: every small read of the sheet takes about a tenth of a second, so during one
@@ -420,10 +449,64 @@ function withLock_(fn) {
 let CACHE_ = null;
 function cached_(fn) {
   if (CACHE_) return fn();
-  CACHE_ = {};
-  try { return fn(); } finally { CACHE_ = null; }
+  CACHE_ = { outbox: [], kick: false };
+  try {
+    const out = fn();
+    if (flushOutbox_()) CACHE_.kick = true;
+    return out;
+  } finally {
+    const kick = CACHE_.kick;
+    CACHE_ = null;
+    if (kick) startSender_();
+  }
 }
-function forget_(name) { if (CACHE_) { delete CACHE_['rows:' + name]; delete CACHE_.schedule; } }
+function forget_(name) {
+  // The Outbox (queued emails) has nothing to do with schedules, so writing it keeps the parsed schedule
+  if (CACHE_) { delete CACHE_['rows:' + name]; if (name !== TABLES.outbox.name) delete CACHE_.schedule; }
+  if (SAVED_TABLES.indexOf(name) > -1) forgetSaved_();
+}
+
+// Tabs that rarely change are also remembered between taps (up to 20 minutes) in Apps Script's
+// shared cache, so most taps only read Slots and Signups from the sheet. Any change the app makes
+// to these tabs, and any hand edit to the sheet (onEdit), clears this memory right away.
+const SAVED_TABLES = ['Roster', 'Settings', 'Calendar', 'Announcements'];
+const SAVED_KEYS = SAVED_TABLES.map(n => 'rows:' + n).concat(['schedule']);
+function savedCache_() { try { return typeof CacheService !== 'undefined' ? CacheService.getScriptCache() : null; } catch (e) { return null; } }
+// Each entry is saved as "parts:N" plus pieces key#0..key#N-1, so a whole school's schedule fits.
+const PIECE_ = 90000, MAX_PIECES_ = 40;
+function loadSaved_() {
+  if (!CACHE_ || CACHE_.savedLoaded) return;
+  CACHE_.savedLoaded = true;
+  const c = savedCache_(); if (!c) return;
+  try {
+    const heads = c.getAll(SAVED_KEYS) || {};
+    const want = [];
+    Object.keys(heads).forEach(k => { const n = Number(String(heads[k]).replace('parts:', '')) || 0; for (let i = 0; i < n; i++) want.push(k + '#' + i); });
+    const pieces = want.length ? (c.getAll(want) || {}) : {};
+    Object.keys(heads).forEach(k => {
+      const n = Number(String(heads[k]).replace('parts:', '')) || 0;
+      let j = '';
+      for (let i = 0; i < n; i++) { const piece = pieces[k + '#' + i]; if (piece == null) return; j += piece; }
+      if (n && !CACHE_[k]) CACHE_[k] = JSON.parse(j);
+    });
+  } catch (e) {}
+}
+function save_(key, value) {
+  const c = savedCache_(); if (!c) return;
+  try {
+    const j = JSON.stringify(value), n = Math.ceil(j.length / PIECE_) || 1;
+    if (n > MAX_PIECES_) return;
+    const o = {};
+    for (let i = 0; i < n; i++) o[key + '#' + i] = j.slice(i * PIECE_, (i + 1) * PIECE_);
+    c.putAll(o, 1200);
+    c.put(key, 'parts:' + n, 1200);      // written last, so a half-saved entry is never used
+  } catch (e) {}
+}
+function forgetSaved_() {
+  const c = savedCache_(); if (!c) return;
+  try { c.removeAll(SAVED_KEYS); } catch (e) {}
+  if (CACHE_) { SAVED_KEYS.forEach(k => { delete CACHE_[k]; }); }
+}
 
 /* ---------- Sheet tables ---------- */
 
@@ -446,6 +529,9 @@ function table_(t) {
 
 function readTable_(t) {
   const key = 'rows:' + t.name;
+  const saved = SAVED_TABLES.indexOf(t.name) > -1;
+  if (saved) loadSaved_();
+  if (t.name === TABLES.outbox.name) flushOutbox_();
   if (CACHE_ && CACHE_[key]) return CACHE_[key].map(o => Object.assign({}, o)); // copies: callers add fields
   // Read the header and the rows in one go; only fix up the tab (table_) if its header is wrong
   let sh = CACHE_ && CACHE_['sheet:' + t.name] || SpreadsheetApp.getActiveSpreadsheet().getSheetByName(t.name);
@@ -460,6 +546,7 @@ function readTable_(t) {
     return o;
   }).filter(o => o[t.keys[0]] !== '');
   if (CACHE_) CACHE_[key] = rows.map(o => Object.assign({}, o));
+  if (saved) save_(key, rows);
   return rows;
 }
 
@@ -471,7 +558,21 @@ function appendRow_(t, obj) {
 function setCells_(t, row, obj) {
   forget_(t.name);
   const sh = table_(t);
-  Object.keys(obj).forEach(k => sh.getRange(row, t.keys.indexOf(k) + 1).setValue(String(obj[k])));
+  const cols = Object.keys(obj).map(k => ({ c: t.keys.indexOf(k) + 1, v: String(obj[k]) })).sort((a, b) => a.c - b.c);
+  for (let i = 0; i < cols.length;) {
+    let j = i; while (j + 1 < cols.length && cols[j + 1].c === cols[j].c + 1) j++;
+    sh.getRange(row, cols[i].c, 1, j - i + 1).setValues([cols.slice(i, j + 1).map(x => x.v)]);
+    i = j + 1;
+  }
+}
+
+// Several new rows in one write
+function appendRows_(t, objs) {
+  if (!objs.length) return;
+  forget_(t.name);
+  const sh = table_(t);
+  sh.getRange(sh.getLastRow() + 1, 1, objs.length, t.keys.length)
+    .setValues(objs.map(o => t.keys.map(k => (o[k] === undefined ? '' : String(o[k])))));
 }
 
 let SETTINGS_ = null;
@@ -523,6 +624,7 @@ function schoolDayFrom_(cal, start) {
 
 // Reads every tab named "Schedule" or "Schedule - <Department>"
 function readSchedule_() {
+  loadSaved_();
   if (CACHE_ && CACHE_.schedule) return CACHE_.schedule;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const pre = CONFIG.SCHEDULE_PREFIX;
@@ -552,6 +654,7 @@ function readSchedule_() {
     }
   });
   if (CACHE_) CACHE_.schedule = teachers;
+  save_('schedule', teachers);
   return teachers;
 }
 
@@ -698,7 +801,16 @@ function state_() {
     if (g.status === 'Active' && slotById[g.slotId]) slotById[g.slotId].signups.push(g);
   });
   slots.forEach(s => { s.fill = fillState_(s); });
-  return { teachers, slots, slotById };
+  // Lookups used thousands of times: build them once instead of scanning every request each time
+  const byEmail = {}, away = {}, commits = {};
+  teachers.forEach(t => { if (t.email && !byEmail[t.email]) byEmail[t.email] = t; });
+  slots.forEach(s => {
+    if (!live_(s)) return;
+    away[s.date + '|' + s.requester] = true;
+    s.signups.forEach(g => { if (g.kind === KINDS.BACKUP) return;
+      (commits[s.date + '|' + g.email] = commits[s.date + '|' + g.email] || []).push({ period: s.period, slotId: s.id }); });
+  });
+  return { teachers, slots, slotById, byEmail, away, commits };
 }
 
 function fillState_(s) {
@@ -710,22 +822,13 @@ function fillState_(s) {
 function remainingKind_(f) { return f.first ? KINDS.SECOND : f.second ? KINDS.FIRST : KINDS.FULL; }
 function live_(s) { return s.status !== 'Cancelled'; }
 
-function commitments_(st, email, date) {
-  const out = [];
-  st.slots.forEach(s => {
-    if (!live_(s) || s.date !== date) return;
-    s.signups.forEach(g => { if (g.email === email && g.kind !== KINDS.BACKUP) out.push({ period: s.period, slotId: s.id }); });
-  });
-  return out;
-}
-
-function isAway_(st, email, date) {
-  return st.slots.some(s => live_(s) && s.date === date && s.requester === email);
-}
+function commitments_(st, email, date) { return (st.commits && st.commits[date + '|' + email]) || []; }
+function isAway_(st, email, date) { return !!(st.away && st.away[date + '|' + email]); }
 
 // null if t can't cover the slot, else { tag, note, load }
 // anyDept: admins may assign across departments; everyone else covers within their own.
-function availability_(st, t, slot, anyDept) {
+// light: just yes/no, without working out the person's whole day (used for counts)
+function availability_(st, t, slot, anyDept, light) {
   const p = slot.period, day = slot.day;
   if (!t || !t.active || !t.email || t.noSchedule || t.email === slot.requester) return null;
   if (!anyDept) { const rq = teacherBy_(st, slot.requester); if (rq && rq.dept !== t.dept) return null; }
@@ -734,6 +837,7 @@ function availability_(st, t, slot, anyDept) {
   if (kind === 'busy') return null;
   if (commitments_(st, t.email, slot.date).some(c => c.period === p && c.slotId !== slot.id)) return null;
   const tag = kind === 'sub' ? 'Sub period' : (p === CONFIG.DEPT_PERIODS[t.dept] ? 'Dept period' : 'Prep');
+  if (light) return { tag };
   return { tag, note: '', lunch: lunchInfo_(st, t, slot), load: load_(st, t, slot) };
 }
 
@@ -820,7 +924,10 @@ function canManage_(st, who, requesterEmail) {
 }
 function deptOf_(st, email) { const t = teacherBy_(st, email); return t ? t.dept : ''; }
 
-function teacherBy_(st, email) { return st.teachers.find(x => x.email === String(email || '').toLowerCase()); }
+function teacherBy_(st, email) {
+  const e = String(email || '').toLowerCase();
+  return st.byEmail ? st.byEmail[e] : st.teachers.find(x => x.email === e);
+}
 function nameOf_(st, email) { const t = teacherBy_(st, email); return t ? t.name : email; }
 function subjectOf_(st, email) { const t = teacherBy_(st, email); return t ? t.subject : ''; }
 // Subject column can list several: "Biology, Chemistry"
@@ -839,8 +946,51 @@ function mail_(to, subject, lines, intro) {
   sendHtml_(to, subject, (intro ? '<p>' + esc_(intro) + '</p>' : '') + '<ul>' + lines.map(l => '<li>' + esc_(l) + '</li>').join('') + '</ul>');
 }
 
-// Every email ends with a link to the app
+// Sending an email takes Google about half a second each, so during a tap emails are added to the
+// Outbox as "Send now" and a background run sends them a few seconds later. The teacher never waits.
 function sendHtml_(to, subject, html) {
+  if (CACHE_ && !CACHE_.sending) { CACHE_.outbox.push({ id: newId_(), created: nowStr_(), to, subject, lines: html, intro: '', status: 'Send now' }); return; }
+  sendHtmlNow_(to, subject, html);
+}
+
+// Writes queued Outbox rows in one go. Returns true if any need sending now.
+function flushOutbox_() {
+  if (!CACHE_ || !CACHE_.outbox || !CACHE_.outbox.length) return false;
+  const rows = CACHE_.outbox; CACHE_.outbox = [];
+  appendRows_(TABLES.outbox, rows);
+  return rows.some(r => r.status === 'Send now');
+}
+
+// Start the background sender (one at a time). If triggers aren't available, send right here.
+function startSender_() {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const pending = Number(props.getProperty('senderStarted') || 0);
+    if (pending && Date.now() - pending < 5 * 60 * 1000) return;   // one is already on its way
+    props.setProperty('senderStarted', String(Date.now()));
+    ScriptApp.newTrigger('sendQueued').timeBased().after(1000).create();
+  } catch (e) { sendQueued(); }
+}
+
+// Background run: sends everything marked "Send now", then removes its own trigger.
+function sendQueued() {
+  try { PropertiesService.getScriptProperties().deleteProperty('senderStarted'); } catch (e) {}
+  try {
+    ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'sendQueued').forEach(t => ScriptApp.deleteTrigger(t));
+  } catch (e) {}
+  return cached_(() => {
+    CACHE_.sending = true;
+    const now = readTable_(TABLES.outbox).filter(o => o.status === 'Send now');
+    now.forEach(o => {
+      try { sendHtmlNow_(o.to, o.subject, o.lines); setCells_(TABLES.outbox, o._row, { status: 'Sent' }); }
+      catch (err) { setCells_(TABLES.outbox, o._row, { status: 'Failed: ' + String(err && err.message || err).slice(0, 80) }); }
+    });
+    return now.length;
+  });
+}
+
+// Every email ends with a link to the app
+function sendHtmlNow_(to, subject, html) {
   const cfg = settings_();
   const opts = { to, subject, name: cfg.senderName,
     htmlBody: '<div style="font-family:Arial,sans-serif;font-size:15px;color:#1D2433">' + html +
@@ -867,7 +1017,8 @@ function isSoon_(date) {
 function notify_(st, to, subject, lines, intro, urgent) {
   if (!to) return;
   if (urgent || wantsInstant_(st, to)) { mail_(to, subject, lines, intro); return; }
-  appendRow_(TABLES.outbox, { id: newId_(), created: nowStr_(), to, subject, lines: JSON.stringify(lines), intro: intro || '', status: 'Queued' });
+  const row = { id: newId_(), created: nowStr_(), to, subject, lines: JSON.stringify(lines), intro: intro || '', status: 'Queued' };
+  if (CACHE_) CACHE_.outbox.push(row); else appendRow_(TABLES.outbox, row);
 }
 
 // One-tap buttons for an open period. Each opens a confirmation screen in the app; nothing happens until they confirm.
@@ -934,6 +1085,26 @@ function classesOf_(t) {
 }
 
 /* ---------- API for the web app ---------- */
+
+// The confirm screen for an email button: just the one period, worked out for this person.
+// slot is null if they can't take it any more (covered, cancelled, past, or they aren't free).
+function getClaimData(slotId) { return cached_(() => {
+  const st = state_();
+  const who = me_(st), email = who.email, me = who.me;
+  if (!me) return { error: 'notInRoster', email };
+  const s = st.slotById[String(slotId)];
+  const out = { claimOnly: true, today: today_(),
+    me: { name: me.name, email, subject: me.subject, dept: me.dept, admin: who.admin, master: who.master, noSchedule: !!me.noSchedule }, slot: null };
+  if (!s || !live_(s) || s.date < out.today || s.requester === email) return out;
+  const mine = s.signups.filter(g => g.email === email);
+  const av = availability_(st, me, s);
+  if (!mine.length && (!av || s.fill.filled)) return out;
+  out.slot = slotView_(st, s, {
+    mine: mine.map(g => ({ id: g.id, kind: g.kind, assigned: !!g.assignedBy })),
+    avail: av, sameSubject: sharesSubject_(me.subject, subjectOf_(st, s.requester))
+  });
+  return out;
+}); }
 
 function getAppData() { return cached_(() => getAppData_()); }
 function getAppData_() {
@@ -1025,8 +1196,13 @@ function getAppData_() {
   if (who.admin) {
     out.admin = {
       // Admins can assign anyone who's free, including people from other departments
-      needs: scoped.filter(s => !s.fill.filled)
-        .map(s => slotView_(st, s, { signups: signupViews_(st, s), candidates: candidates_(st, s, tally, true) })),
+      // Just how many are free; the full list (with each person's day) loads when the chair taps it
+      needs: scoped.filter(s => !s.fill.filled).map(s => {
+        const rq = teacherBy_(st, s.requester) || {};
+        let here = 0, other = 0;
+        st.teachers.forEach(t => { if (s.signups.some(g => g.email === t.email) || !availability_(st, t, s, true, true)) return; if (t.dept === rq.dept) here++; else other++; });
+        return slotView_(st, s, { signups: signupViews_(st, s), freeHere: here, freeOther: other });
+      }),
       covered: scoped.filter(s => s.fill.filled).map(s => slotView_(st, s, { signups: signupViews_(st, s) })),
       tally: all.sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)),
       teachers: st.teachers.filter(t => t.email && t.active && !t.noSchedule && inScope(t.email))
@@ -1072,21 +1248,20 @@ function createRequest(req) {
       });
     });
     const requestId = newId_(), created = nowStr_(), ids = [];
-    planned.forEach(x => {
+    appendRows_(TABLES.slots, planned.map(x => {
       const id = newId_();
       ids.push(id);
-      appendRow_(TABLES.slots, {
+      return {
         id, requestId, created, requester: target.email, date: x.date, day: x.day, period: x.p,
         cls: target.cells[x.p].code, room: target.cells[x.p].detail, type: x.type, notes: x.notes, status: 'Open', createdBy: who.email
-      });
-    });
-    SpreadsheetApp.flush();
+      };
+    }));
     if (target.email !== who.email) {
       notify_(st, target.email, 'Coverage requested for you', planned.map(x => niceDate_(x.date) + ', ' + x.day + ' day, period ' + x.p + ' (' + x.type.toLowerCase() + ')'),
         who.me.name + ' posted a coverage request for you:', planned.some(x => isSoon_(x.date)));
     }
     const n = req.notify ? notifyCandidates_(ids) : { sent: 0, queued: 0 };
-    return { data: getAppData(), sent: n.sent, queued: n.queued };
+    return () => ({ data: getAppData(), sent: n.sent, queued: n.queued });
   });
 }
 
@@ -1134,7 +1309,7 @@ function signUp(slotId, kind) {
     const snap = kind === KINDS.BACKUP ? {} : snapshot_(st, me, s);
     appendRow_(TABLES.signups, Object.assign({ id: newId_(), slotId, email, kind, created: nowStr_(), status: 'Active', assignedBy: '' }, snap));
     notify_(st, s.requester, me.name + ' signed up (' + kind.toLowerCase() + ')', [slotLine_(st, s)], '', isSoon_(s.date));
-    return getAppData();
+    return () => getAppData();
   });
 }
 
@@ -1153,7 +1328,7 @@ function cancelSignup(signupId) {
           'Open the tracker to see who else is free, or use a backup.', isSoon_(s.date));
       }
     }
-    return getAppData();
+    return () => getAppData();
   });
 }
 
@@ -1166,7 +1341,7 @@ function cancelSlot(slotId) {
     setCells_(TABLES.slots, s._row, { status: 'Cancelled' });
     s.signups.forEach(g => notify_(st, g.email, 'Coverage no longer needed', [slotLine_(st, s)], 'Thanks for signing up. This one was cancelled.', isSoon_(s.date)));
     if (s.requester !== who.email) notify_(st, s.requester, 'Your coverage request was cancelled', [slotLine_(st, s)], who.me.name + ' cancelled this request:', isSoon_(s.date));
-    return getAppData();
+    return () => getAppData();
   });
 }
 
@@ -1183,7 +1358,7 @@ function assignBackup(signupId) {
     const kind = remainingKind_(s.fill);
     setCells_(TABLES.signups, g._row, Object.assign({ kind }, snapshot_(st, t, s)));
     notify_(st, g.email, 'You’re covering (' + kind.toLowerCase() + ')', [slotLine_(st, s)], who.me.name + ' moved you from backup to covering:', isSoon_(s.date));
-    return getAppData();
+    return () => getAppData();
   });
 }
 
@@ -1207,7 +1382,7 @@ function adminAssign(slotId, email) {
     const lines = [slotLine_(st, s)].concat(s.notes ? ['Notes: ' + s.notes] : []);
     notify_(st, t.email, 'You’ve been assigned to cover (' + kind.toLowerCase() + ')', lines, who.me.name + ' assigned you to cover:', isSoon_(s.date));
     if (s.requester !== who.email) notify_(st, s.requester, t.name + ' was assigned to cover (' + kind.toLowerCase() + ')', [slotLine_(st, s)], '', isSoon_(s.date));
-    return getAppData();
+    return () => getAppData();
   });
 }
 
@@ -1219,6 +1394,14 @@ function nudge_(slotId) {
   if (!s || (s.requester !== who.email && !canManage_(st, who, s.requester))) throw new Error('Couldn’t find that request.');
   return { data: getAppData(), sent: notifyCandidates_([slotId], true).sent };
 }
+
+// The "who's free" list for one period, loaded when a chair or the office taps it in the Admin tab
+function adminCandidates(slotId) { return cached_(() => {
+  const st = state_(), who = me_(st), s = st.slotById[slotId];
+  if (!s || !live_(s)) throw new Error('That request was cancelled.');
+  if (!canManage_(st, who, s.requester)) throw new Error('Only that department’s admin can assign coverage.');
+  return candidates_(st, s, tally_(st, settings_().since), true);
+}); }
 
 /* ---------- Announcements ---------- */
 
@@ -1241,7 +1424,7 @@ function adminPostAnnouncement(a) {
       st.teachers.filter(t => t.email && t.active && (dept === 'All' || t.dept === dept))
         .forEach(t => notify_(st, t.email, subject, [message], who.me.name + ' posted:', level === 'Urgent'));
     }
-    return getAppData();
+    return () => getAppData();
   });
 }
 
@@ -1253,7 +1436,7 @@ function adminRemoveAnnouncement(id) {
     if (!a) throw new Error('Couldn’t find that announcement.');
     if (!who.master && !(who.admin && a.dept === who.me.dept)) throw new Error('Only admins can remove announcements.');
     setCells_(TABLES.announcements, a._row, { status: 'Removed' });
-    return getAppData();
+    return () => getAppData();
   });
 }
 
@@ -1358,6 +1541,7 @@ function installDailyTrigger() {
 // (Named dailyReminder so triggers set up by older versions keep working.)
 function dailyReminder() { return cached_(() => dailyReminder_()); }
 function dailyReminder_() {
+  CACHE_.sending = true;   // this already runs in the background, so send directly
   const st = state_();
   const cfg = settings_();
   const props = PropertiesService.getScriptProperties();
@@ -1595,7 +1779,7 @@ var google={script:{}};
 Object.defineProperty(google.script,'run',{get:function(){
   var ok=function(){}, fail=function(){};
   var r={withSuccessHandler:function(f){ok=f;return r;},withFailureHandler:function(f){fail=f;return r;}};
-  ['getAppData','createRequest','signUp','cancelSignup','cancelSlot','assignBackup','adminAssign','nudge','adminPayroll','adminEmailPayroll','adminMonth','adminPostAnnouncement','adminRemoveAnnouncement'].forEach(function(n){
+  ['getAppData','createRequest','signUp','cancelSignup','cancelSlot','assignBackup','adminAssign','nudge','adminPayroll','adminEmailPayroll','adminMonth','adminCandidates','adminPostAnnouncement','adminRemoveAnnouncement'].forEach(function(n){
     r[n]=function(){var a=arguments; setTimeout(function(){
       try{ SETTINGS_=null; var out=window[n].apply(null,a); ok(JSON.parse(JSON.stringify(out))); }catch(e){ fail(e); }
       if(window.demoAfterCall) demoAfterCall();
@@ -1608,6 +1792,7 @@ Object.defineProperty(google.script,'run',{get:function(){
 <script>
 
 let MONTH='', MDATA=null, MDAY='', MSORT='teacher';
+let CD=null; // email-button page: just the one period, until the whole app has loaded behind it
 let D=null, TAB='home', REPORT=null, REPORT_MONTH='', OPENVIEW='list', DAYFILTER='', VIEWDEPT='All', CLAIM=null;
 let ANN={message:'',level:'Normal',until:'',email:false,dept:'All'};
 const newDay=()=>({date:'',day:'',sel:{}});
@@ -1626,17 +1811,92 @@ function toast(msg,err){
   t.textContent=msg;t.className=err?'err':'';t.style.display='block';
   clearTimeout(toast._t);toast._t=setTimeout(()=>{t.style.display='none';},err?6000:3500);
 }
+// Plain-language version of Google's error messages
+function friendly(e){
+  const m=String((e&&e.message)||e||'');
+  if(/authoriz|permission|PERMISSION_DENIED|ScriptError|sign ?in|login/i.test(m)) return 'Google couldn’t confirm your account. If you’re signed in to more than one Google account, open this link in a window signed in only to your school account.';
+  if(/network|NetworkError|timed out|Failed to fetch|server error|try again later|Exceeded/i.test(m)) return 'Google didn’t respond in time. Check your connection and try again.';
+  return m||'Something went wrong. Please try again.';
+}
+// Every trip to Google: the page shows "One moment…", but never stays locked.
+// After 20 seconds it unlocks; after 60 it gives up and says so.
+// call() already tells the teacher what went wrong, so don't also log it as an error
+window.addEventListener('unhandledrejection',e=>e.preventDefault());
+let PENDING=0;
+// Admin tab: "who's free" lists, loaded only when a chair taps one (OPENC = open, CANDS = loaded)
+let OPENC={}, CANDS={};
+function busy(on){PENDING=Math.max(0,PENDING+(on?1:-1));document.body.classList.toggle('busy',PENDING>0);}
 function call(fn){
-  const args=[].slice.call(arguments,1);
-  document.body.classList.add('busy');
+  const args=[].slice.call(arguments,1), quiet=!!call.quiet;
+  if(!quiet) busy(true);
   return new Promise((res,rej)=>{
+    let done=false, locked=!quiet;
+    const unlock=()=>{if(locked){locked=false;busy(false);}};
+    const slow=setTimeout(()=>{ if(!done){unlock(); if(!quiet) toast('Still working… Google is being slow.',false);} },20000);
+    const giveUp=setTimeout(()=>{ if(!done){done=true;unlock(); const e=new Error('timed out'); if(!quiet) toast(friendly(e),true); rej(e);} },60000);
+    const finish=()=>{clearTimeout(slow);clearTimeout(giveUp);unlock();};
     google.script.run
-      .withSuccessHandler(r=>{document.body.classList.remove('busy');res(r);})
-      .withFailureHandler(e=>{document.body.classList.remove('busy');toast((e&&e.message)||String(e),true);rej(e);})
+      .withSuccessHandler(r=>{ if(done){ if(r&&r.me&&!r.claimOnly) {D=r;render();} else if(r&&r.data&&r.data.me){D=r.data;render();} return; } done=true;finish();res(r);})
+      .withFailureHandler(e=>{ if(done) return; done=true;finish(); if(!quiet) toast(friendly(e),true); rej(e);})
       [fn].apply(null,args);
   });
 }
 function btn(label,a,id,arg,cls){return `<button class="${cls||''}" data-a="${a}" data-id="${esc(id==null?'':id)}" data-arg="${esc(arg||'')}">${label}</button>`;}
+
+/* ---------- Instant saves ----------
+   Sign-ups, removals and assignments show on screen right away, marked "Saving…", while Google
+   saves them in the background. Only Google's answer turns them into the real thing (and shows
+   the thank-you message). If Google says no (someone else just took it, the network dropped),
+   the change is undone and the teacher is told why in plain words. */
+let SAVING=0, GEN=0, LAST=null;
+// Closing the page while something is still saving could lose it: the browser asks first
+window.addEventListener('beforeunload',e=>{ if(SAVING>0){ e.preventDefault(); e.returnValue=''; } });
+function clone(x){return JSON.parse(JSON.stringify(x));}
+function quietCall(){ call.quiet=true; try{ return call.apply(null,arguments); } finally{ call.quiet=false; } }
+function savingTag(x){return `<span class="saving">${x.saving==='remove'?'Removing…':'Saving…'}</span>`;}
+function save(fn,args,change,okMsg){
+  const before=clone(D); change(D); SAVING++; GEN++; render();
+  return quietCall.apply(null,[fn].concat(args)).then(r=>{
+    SAVING--; LAST=r;
+    // With several saves on the way, show Google's answer once the last one is back
+    if(!SAVING){ D=r; LAST=null; LOADED_AT=Date.now(); CANDS={}; OPENC={}; render(); }
+    if(okMsg) toast(okMsg);
+    return r;
+  },e=>{
+    SAVING--;
+    if(!SAVING){ D=LAST||before; LAST=null; render(); refreshQuietly(); }
+    toast(friendly(e),true);
+    throw e;
+  }).catch(()=>{});
+}
+// Ask Google for the latest, without locking the page. Ignored if a save started meanwhile.
+function refreshQuietly(){
+  const g=GEN;
+  return quietCall('getAppData').then(d=>{ if(g===GEN&&!SAVING&&d&&d.me){ D=d; LOADED_AT=Date.now(); render(); } return d; }).catch(()=>{});
+}
+function eachSignup(D,fn){
+  (D.open||[]).forEach(s=>s.mine.forEach(fn));
+  (D.requests||[]).forEach(s=>s.signups.forEach(fn));
+  if(D.admin) D.admin.needs.concat(D.admin.covered).forEach(s=>s.signups.forEach(fn));
+}
+function fillWith(f,kind){
+  if(kind==='Backup'){f.backups=(f.backups||0)+1;return;}
+  if(kind==='Full') f.full=true; if(kind==='First half') f.first=true; if(kind==='Second half') f.second=true;
+  f.filled=f.full||(f.first&&f.second);
+}
+function remaining(f){return f.first?'Second half':f.second?'First half':'Full';}
+function markSignup(D,slotId,kind){
+  const s=D.open.find(x=>x.id===slotId); if(!s) return;
+  s.mine=[{id:'',kind,assigned:false,saving:'add'}]; fillWith(s.fill,kind);
+}
+function markRemove(D,signupId){ eachSignup(D,g=>{ if(g.id===signupId) g.saving='remove'; }); }
+function markAssign(D,slotId,email){
+  const s=D.admin&&D.admin.needs.find(x=>x.id===slotId); if(!s) return;
+  const c=(CANDS[slotId]||[]).find(x=>x.email===email)||{name:email};
+  const kind=remaining(s.fill);
+  s.signups.push({id:'',kind,name:c.name,email,assigned:true,saving:'add'}); fillWith(s.fill,kind);
+  delete OPENC[slotId];
+}
 
 function fillClass(f){return f.filled?'done':(f.first||f.second)?'half':'';}
 function fillLabel(f){return f.filled?'Covered':(f.first||f.second)?'Half covered':'Needs coverage';}
@@ -1682,8 +1942,8 @@ function candList(s,assign){
 function signupList(s,admin){
   const covers=s.signups.filter(g=>g.kind!=='Backup'), backups=s.signups.filter(g=>g.kind==='Backup');
   let h='';
-  if(covers.length) h+=`<ul class="people">${covers.map(g=>`<li class="person"><span><b>${esc(g.name)}</b>: ${esc(g.kind.toLowerCase())}${g.assigned?' (assigned)':''}</span>${admin?btn('Remove','unsign',g.id,'','small danger'):''}</li>`).join('')}</ul>`;
-  if(backups.length) h+=`<div class="meta" style="margin-top:10px">Backups</div><ul class="people">${backups.map(g=>`<li class="person"><span><b>${esc(g.name)}</b>${g.subject?', '+esc(g.subject):''}</span>${s.fill.filled?'':btn('Use this backup','backup',g.id,'','small')}</li>`).join('')}</ul>`;
+  if(covers.length) h+=`<ul class="people">${covers.map(g=>`<li class="person ${g.saving?'is-saving':''}"><span><b>${esc(g.name)}</b>: ${esc(g.kind.toLowerCase())}${g.assigned?' (assigned)':''}</span>${g.saving?savingTag(g):admin?btn('Remove','unsign',g.id,'','small danger'):''}</li>`).join('')}</ul>`;
+  if(backups.length) h+=`<div class="meta" style="margin-top:10px">Backups</div><ul class="people">${backups.map(g=>`<li class="person ${g.saving?'is-saving':''}"><span><b>${esc(g.name)}</b>${g.subject?', '+esc(g.subject):''}</span>${g.saving?savingTag(g):s.fill.filled?'':btn('Use this backup','backup',g.id,'','small')}</li>`).join('')}</ul>`;
   return h;
 }
 
@@ -1725,8 +1985,8 @@ function viewOpen(){
   if(mine.length){
     h+=`<h2>You’re covering</h2>`+mine.map(s=>{
       const m=s.mine[0];
-      return `<div class="slot done">${slotHead(s)}<div class="meta">For ${esc(s.requester)}. You’re down for: <b>${esc(m.kind.toLowerCase())}</b>${m.assigned?' (assigned)':''}</div>
-        ${notesHtml(s)}<div class="actions">${btn(m.kind==='Backup'?'Drop backup':'I can’t cover this','unsign',m.id,'','danger')}</div></div>`;
+      return `<div class="slot done ${m.saving?'is-saving':''}">${slotHead(s)}<div class="meta">For ${esc(s.requester)}. You’re down for: <b>${esc(m.kind.toLowerCase())}</b>${m.assigned?' (assigned)':''}</div>
+        ${notesHtml(s)}<div class="actions">${m.saving?savingTag(m):btn(m.kind==='Backup'?'Drop backup':'I can’t cover this','unsign',m.id,'','danger')}</div></div>`;
     }).join('');
   }
   h+=`<h2>${mine.length?'You could also cover':'Periods you can cover'}</h2>`;
@@ -1834,8 +2094,8 @@ function viewHome(){
   </div>`;
   const covering=D.open.filter(s=>s.mine.length);
   if(covering.length) h+=`<h2>You’re covering</h2><ul class="outlist">${covering.map(s=>{const m=s.mine[0];
-    return `<li><span><b>${fmtDate(s.date)}, period ${s.period}</b>${m.kind!=='Full'?' ('+esc(m.kind.toLowerCase())+')':''}<span class="meta" style="display:block;margin:0">${where(s.cls,s.room)}, for ${esc(s.requester)}</span>${s.notes?`<span class="notes" style="display:block;margin-top:2px">${linkify(s.notes)}</span>`:''}</span>
-      ${btn(m.kind==='Backup'?'Drop backup':'I can’t make it','unsign',m.id,'','small danger')}</li>`;}).join('')}</ul>`;
+    return `<li class="${m.saving?'is-saving':''}"><span><b>${fmtDate(s.date)}, period ${s.period}</b>${m.kind!=='Full'?' ('+esc(m.kind.toLowerCase())+')':''}<span class="meta" style="display:block;margin:0">${where(s.cls,s.room)}, for ${esc(s.requester)}</span>${s.notes?`<span class="notes" style="display:block;margin-top:2px">${linkify(s.notes)}</span>`:''}</span>
+      ${m.saving?savingTag(m):btn(m.kind==='Backup'?'Drop backup':'I can’t make it','unsign',m.id,'','small danger')}</li>`;}).join('')}</ul>`;
   if(D.requests.length) h+=`<h2>Your absences</h2>`+D.requests.map(absenceCard).join('');
   const O=D.out;
   h+=`<h2>${O.isToday?'Out today':'Out '+fmtDate(O.date)}</h2>`;
@@ -1877,8 +2137,10 @@ function viewAdmin(){
     const f=s.fill;
     return `<div class="slot ${fillClass(f)}"><span class="status">${fillLabel(f)}</span>${slotHead(s)}
       <div class="meta">For ${esc(s.requester)}${s.requesterSubject?' ('+esc(s.requesterSubject)+')':''}</div>${deptTag(s.dept)}${signupList(s,true)}
-      ${s.candidates.length?`<details><summary>Assign someone (${s.candidates.filter(c=>!c.otherDept).length} free in the department${s.candidates.some(c=>c.otherDept)?', more in others':''})</summary>${candList(s,true)}</details>`:`<div class="warn">No one is free this period.</div>`}
-      <div class="actions">${s.candidates.length?btn('Email free colleagues','nudge',s.id):''}${btn('Cancel request','cancelslot',s.id,'','danger')}</div></div>`;
+      ${(s.freeHere+s.freeOther)?(OPENC[s.id]?(CANDS[s.id]?`<div class="meta" style="margin-top:8px">${btn('Hide','candclose',s.id,'','small')}</div>${candList(Object.assign({},s,{candidates:CANDS[s.id]}),true)}`:`<p class="hint" style="margin-top:8px">Loading who’s free…</p>`)
+        :`<div class="actions">${btn('Assign someone ('+s.freeHere+' free in the department'+(s.freeOther?', '+s.freeOther+' in others':'')+')','candopen',s.id,'','small')}</div>`)
+        :`<div class="warn">No one is free this period.</div>`}
+      <div class="actions">${(s.freeHere+s.freeOther)?btn('Email free colleagues','nudge',s.id):''}${btn('Cancel request','cancelslot',s.id,'','danger')}</div></div>`;
   }).join(''):`<div class="empty">Every upcoming period is covered.</div>`;
   h+=`<h2>Covered</h2>`+(covered.length?covered.map(s=>`<div class="slot done">${slotHead(s)}<div class="meta">For ${esc(s.requester)}</div>${signupList(s,true)}</div>`).join(''):`<div class="empty">No upcoming covered periods.</div>`);
   if(!REPORT_MONTH) REPORT_MONTH=D.today.slice(0,7);
@@ -1981,10 +2243,11 @@ function dayDetail(m){
 
 // Opened from a button in an email: confirm before signing up (email scanners sometimes "click" links)
 function viewClaim(){
-  const c=CLAIM, s=D.open.find(x=>x.id===c.slot);
+  const c=CLAIM, s=D?D.open.find(x=>x.id===c.slot):(CD&&CD.slot&&CD.slot.id===c.slot?CD.slot:null);
   let h=`<h2>Sign up to cover</h2>`;
   if(!s) return h+`<div class="empty">This period isn’t available anymore. It may already be covered, or your schedule shows you aren’t free then.<div class="actions" style="justify-content:center">${btn('See periods needing a sub','claimdone','open','','primary')}</div></div>`;
   if(s.mine.length) return h+`<div class="empty">You’re already signed up for this one (${esc(s.mine[0].kind.toLowerCase())}).<div class="actions" style="justify-content:center">${btn('Go to Home','claimdone','home','','primary')}</div></div>`;
+  if(c.saving) return h+`<div class="slot is-saving">${slotHead(s)}<div class="meta">For ${esc(s.requester)}</div><div class="actions">${savingTag({saving:'add'})}</div></div>`;
   const f=s.fill, k=c.kind;
   const taken=(k!=='Backup'&&f.filled)||(k==='Full'&&(f.first||f.second))||(k==='First half'&&f.first)||(k==='Second half'&&f.second);
   const opts=[];
@@ -1998,6 +2261,12 @@ function viewClaim(){
 }
 
 function render(){
+  if(!D&&CD){
+    document.getElementById('who').textContent=CD.me.name+(CD.me.dept?', '+CD.me.dept:'');
+    document.getElementById('nav').innerHTML='';
+    document.getElementById('view').innerHTML=viewClaim();
+    return;
+  }
   if(D.error==='notInRoster'){
     document.getElementById('view').innerHTML=`<div class="empty">Your account (${esc(D.email||'unknown')}) isn’t on the roster yet. Ask whoever manages the tracker to add your school email to the Roster tab.</div>`;
     return;
@@ -2007,12 +2276,37 @@ function render(){
   renderNav();
   document.getElementById('view').innerHTML=CLAIM?viewClaim():({home:viewHome,open:viewOpen,request:viewRequest,month:viewMonth,admin:viewAdmin}[TAB]||viewHome)();
 }
-function load(){call('getAppData').then(d=>{D=d;render();});}
-// Email buttons open the app with ?claim=<id>&kind=<kind>
+let LOADED_AT=0, BGLOAD=null;
+function showLoadError(msg){
+  document.getElementById('view').innerHTML=`<div class="empty"><p style="margin:0 0 10px">${esc(msg)}</p><div class="actions" style="justify-content:center">${btn('Try again','retryload','','','primary')}</div></div>`;
+}
+function load(){
+  return call('getAppData').then(d=>{D=d;LOADED_AT=Date.now();render();})
+    .catch(e=>{ if(!D) showLoadError(friendly(e)); });
+}
+// The page normally arrives with its data inside (one trip to Google instead of two).
+// Email buttons open the app with ?claim=<id>&kind=<kind>.
 function start(){
-  try{ google.script.url.getLocation(function(loc){ const p=(loc&&loc.parameter)||{}; if(p.claim) CLAIM={slot:p.claim,kind:p.kind||'Full'}; load(); }); }
+  let boot=null;
+  try{ const el=document.getElementById('boot'); boot=el&&el.textContent.trim()&&!/^<\?/.test(el.textContent.trim())?JSON.parse(el.textContent):null; }catch(e){ boot=null; }
+  if(boot){
+    if(boot.claim) CLAIM=boot.claim;
+    if(boot.claimData){
+      if(boot.claimData.error){ D=boot.claimData; render(); return; }
+      // Email button: show the confirm screen now, load the rest of the app behind it
+      CD=boot.claimData; render(); BGLOAD=refreshQuietly(); return;
+    }
+    if(boot.data){ D=boot.data; LOADED_AT=Date.now(); render(); return; }
+    if(boot.error){ showLoadError(friendly(boot.error)); return; }
+  }
+  try{ google.script.url.getLocation(function(loc){ const p=(loc&&loc.parameter)||{}; if(p.claim&&!CLAIM) CLAIM={slot:p.claim,kind:p.kind||'Full'}; load(); }); }
   catch(e){ load(); }
 }
+// Coming back to the tab after a while: update quietly in the background
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState!=='visible'||!D||PENDING||SAVING||Date.now()-LOADED_AT<120000) return;
+  call.quiet=true; call('getAppData').then(d=>{D=d;LOADED_AT=Date.now();render();}).catch(()=>{}).finally(()=>{call.quiet=false;});
+});
 
 /* ---------- Events ---------- */
 
@@ -2020,18 +2314,29 @@ function splitKey(k){const p=String(k).split(':');return [Number(p[0]),Number(p[
 document.addEventListener('click',e=>{
   const el=e.target.closest('[data-a]'); if(!el) return;
   const a=el.dataset.a, id=el.dataset.id, arg=el.dataset.arg;
-  const set=d=>{D=d;render();};
+  const set=d=>{D=d;CANDS={};OPENC={};render();};
+  if(a==='candopen'){OPENC[id]=1;render();
+    call.quiet=true; call('adminCandidates',id).then(c=>{CANDS[id]=c;render();}).catch(e=>{delete OPENC[id];render();toast(friendly(e),true);}).finally(()=>{call.quiet=false;});return;}
+  if(a==='candclose'){delete OPENC[id];render();return;}
+  if(a==='retryload'){document.getElementById('view').innerHTML='<p class="hint">Loading…</p>';load();return;}
   if(a==='tab'){TAB=id;DAYFILTER='';CLAIM=null;if(id==='month')MDATA=null;render();window.scrollTo(0,0);}
   else if(a==='mshift'){MONTH=shiftMonth(MONTH,Number(id));MDATA=null;MDAY='';render();}
   else if(a==='mday'){MDAY=MDAY===id?'':id;render();const v=document.getElementById('dayview');if(v&&MDAY)v.scrollIntoView({behavior:'smooth',block:'start'});}
   else if(a==='msort'){MSORT=id;render();}
-  else if(a==='claimgo'){call('signUp',id,arg).then(d=>{CLAIM=null;TAB='home';set(d);window.scrollTo(0,0);toast(arg==='Backup'?'You’re a backup for this period. Thanks!':'You’re signed up. Thanks!');}).catch(()=>{});}
-  else if(a==='claimdone'){CLAIM=null;TAB=id||'home';render();window.scrollTo(0,0);}
-  else if(a==='signup'){call('signUp',id,arg).then(d=>{set(d);toast(arg==='Backup'?'You’re a backup for this period.':'Signed up. Thanks!');});}
-  else if(a==='unsign'){if(confirm('Remove this sign-up? The people involved will get an email.'))call('cancelSignup',id).then(d=>{set(d);toast('Sign-up removed.');});}
+  else if(a==='claimgo'){
+    CLAIM.saving=arg; SAVING++; GEN++; render();
+    quietCall('signUp',id,arg).then(d=>{SAVING--;CLAIM=null;TAB='home';set(d);window.scrollTo(0,0);toast(arg==='Backup'?'You’re a backup for this period. Thanks!':'You’re signed up. Thanks!');},
+      e=>{SAVING--; if(CLAIM) CLAIM.saving=null; render(); toast(friendly(e),true);
+        // Show what's still open now (someone may have just taken it)
+        if(D) refreshQuietly(); else if(CLAIM) quietCall('getClaimData',CLAIM.slot).then(c=>{CD=c;render();}).catch(()=>{});});
+  }
+  else if(a==='claimdone'){CLAIM=null;TAB=id||'home';window.scrollTo(0,0);
+    if(D) render(); else { document.getElementById('view').innerHTML='<p class="hint">Loading…</p>'; (BGLOAD||Promise.resolve()).then(()=>{ if(D) render(); else load(); }); }}
+  else if(a==='signup'){save('signUp',[id,arg],D=>markSignup(D,id,arg),arg==='Backup'?'You’re a backup for this period.':'Signed up. Thanks!');}
+  else if(a==='unsign'){if(confirm('Remove this sign-up? The people involved will get an email.'))save('cancelSignup',[id],D=>markRemove(D,id),'Sign-up removed.');}
   else if(a==='cancelslot'){if(confirm('Cancel this request? Anyone signed up will get an email.'))call('cancelSlot',id).then(d=>{set(d);toast('Request cancelled.');});}
   else if(a==='backup'){call('assignBackup',id).then(d=>{set(d);toast('Backup moved to covering. They’ve been emailed.');});}
-  else if(a==='assign'){if(confirm('Assign this person? They’ll get an email.'))call('adminAssign',id,arg).then(d=>{set(d);toast('Assigned. They’ve been emailed.');});}
+  else if(a==='assign'){if(confirm('Assign this person? They’ll get an email.'))save('adminAssign',[id,arg],D=>markAssign(D,id,arg),'Assigned. They’ve been emailed.');}
   else if(a==='nudge'){call('nudge',id).then(r=>{set(r.data);toast('Emailed '+plural(r.sent,'free colleague')+'.');});}
   else if(a==='payroll'){call('adminPayroll',REPORT_MONTH).then(r=>{REPORT=r;render();});}
   else if(a==='payrollmail'){call('adminEmailPayroll',REPORT.month,VIEWDEPT).then(()=>toast('Report emailed to you.'));}
