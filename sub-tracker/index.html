@@ -220,6 +220,15 @@ tr.me td{background:var(--gold-soft);font-weight:700}
 .drow .cov{grid-column:2;font-size:.92rem}
 .drow .cov .bk{color:var(--muted)}
 .dnone{color:var(--muted);font-size:.9rem;padding:4px 0}
+/* Offering to cover, and picking a sub on the request form */
+.vnote{margin-top:12px}
+.fixbox{grid-column:1/-1;background:var(--gold-soft);border:1px solid var(--line);border-radius:6px;padding:12px 14px;margin:6px 0}
+.fixbox select{margin:6px 0 10px}
+.fixbox .seg{margin:6px 0 4px}
+.drow .fixbtn{margin-left:8px;vertical-align:baseline}
+.small-label{display:block;font-weight:700;font-size:.92rem;margin:2px 0 -4px}
+details.thanks{margin-top:30px;border-top:1px solid var(--line);padding-top:6px}
+details.thanks > summary{font-size:1rem}
 /* A change shown right away while Google confirms it */
 .saving{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-weight:700;font-size:.88rem}
 .saving::before{content:"";width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--muted);border-radius:50%;animation:spin .8s linear infinite}
@@ -294,7 +303,7 @@ var LockService={getScriptLock:function(){return{waitLock:function(){},tryLock:f
  * Google Apps Script, bound to a Google Sheet. See SETUP.md and TESTING.md.
  *
  * Tabs you edit:   Schedule tabs (pasted, one per department: "Schedule - Science"), Roster, Calendar, Settings
- * Tabs the app writes: Slots, Signups, Announcements, Outbox (emails waiting for the digest), Payroll YYYY-MM (reports)
+ * Tabs the app writes: Slots, Signups (people covering, and people offering to), Outbox (emails waiting for the morning update), Payroll YYYY-MM (reports)
  */
 
 const CONFIG = {
@@ -337,18 +346,13 @@ const TABLES = {
   },
   slots: {
     name: 'Slots', text: true,
-    headers: ['Slot ID', 'Request ID', 'Created', 'Requester', 'Date', 'Day', 'Period', 'Class', 'Room', 'Type', 'Notes', 'Status', 'Created By'],
-    keys: ['id', 'requestId', 'created', 'requester', 'date', 'day', 'period', 'cls', 'room', 'type', 'notes', 'status', 'createdBy']
+    headers: ['Slot ID', 'Request ID', 'Created', 'Requester', 'Date', 'Day', 'Period', 'Class', 'Room', 'Type', 'Notes', 'Status', 'Created By', 'Emailed'],
+    keys: ['id', 'requestId', 'created', 'requester', 'date', 'day', 'period', 'cls', 'room', 'type', 'notes', 'status', 'createdBy', 'emailed']
   },
   signups: {
     name: 'Signups', text: true,
-    headers: ['Signup ID', 'Slot ID', 'Email', 'Kind', 'Created', 'Status', 'Assigned By', 'Periods With Students', 'In A Row', 'Tough'],
-    keys: ['id', 'slotId', 'email', 'kind', 'created', 'status', 'assignedBy', 'loadTotal', 'loadRun', 'tough']
-  },
-  announcements: {
-    name: 'Announcements', text: true,
-    headers: ['ID', 'Created', 'Posted By', 'Message', 'Level', 'Show Until', 'Status', 'Department'],
-    keys: ['id', 'created', 'by', 'message', 'level', 'until', 'status', 'dept']
+    headers: ['Signup ID', 'Slot ID', 'Email', 'Kind', 'Created', 'Status', 'Assigned By', 'Periods With Students', 'In A Row', 'Tough', 'Note'],
+    keys: ['id', 'slotId', 'email', 'kind', 'created', 'status', 'assignedBy', 'loadTotal', 'loadRun', 'tough', 'note']
   },
   outbox: {
     name: 'Outbox', text: true,
@@ -362,14 +366,18 @@ const TABLES = {
 const DEFAULT_SETTINGS = [
   ['Sender name', 'Sub Coverage', 'Name shown as the sender on every email'],
   ['Reply-to email', '', 'Replies to tracker emails go here (for example the department chair). Blank = whoever deployed it.'],
-  ['Reminder days before', '2', 'Requesters and admins get a morning email about uncovered periods this many days out'],
+  ['Last call (school days before)', '2', 'If a period still has no one covering or offering this many school days before, free colleagues get one "still needs a sub" email. The requester and chair are reminded then too.'],
+  ['Weekly roundup day', 'Monday', 'Free colleagues get one email a week listing open periods they could cover. If that day is a day off, it goes out the next school day.'],
   ['Count covers since', '', 'Tally and thanks board only count covers on or after this date. Change it each semester.'],
   ['Thanks board size', '5', 'How many names each thanks list shows'],
-  ['Email delivery', 'Daily digest', '"Daily digest" bundles most emails into one or two a day. "Instant" sends each one right away. Anything about today or the next school day always goes out instantly. Anyone can be switched with the Roster’s Emails column.'],
+  ['Email delivery', 'Daily digest', '"Daily digest" holds personal updates (someone offered to cover your class, you were picked) for one morning email. "Instant" sends each one right away, and new requests too. Anything about today or the next school day always goes out instantly. Anyone can be switched with the Roster’s Emails column.'],
   ['Digest hours', '6', 'When the digest goes out, as hours on a 24-hour clock: "6" is about 6 AM, "6, 15" is 6 AM and 3 PM. Rerun Turn on daily emails after changing this.']
 ];
 
+// Backup is no longer offered: anyone who offers to cover is in effect a backup until someone is picked.
+// Old Backup rows are read as full-period offers.
 const KINDS = { FULL: 'Full', FIRST: 'First half', SECOND: 'Second half', BACKUP: 'Backup' };
+const WEEKDAYS_ = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 /* ---------- Entry points ---------- */
 
@@ -384,7 +392,7 @@ function onOpen() {
 // The page is sent with its data already inside, so opening the app is one trip to Google, not two.
 function doGet(e) {
   const p = (e && e.parameter) || {};
-  let boot = { claim: p.claim ? { slot: String(p.claim), kind: String(p.kind || 'Full') } : null };
+  let boot = { claim: p.claim ? { slot: String(p.claim), kind: String(p.kind || 'Full') } : null, pick: p.pick ? String(p.pick) : null };
   // An email button only needs that one period, so it skips building the whole app's data.
   // The rest loads in the background while the teacher reads the confirm screen.
   try { if (boot.claim) boot.claimData = getClaimData(boot.claim.slot); else boot.data = getAppData(); }
@@ -469,7 +477,7 @@ function forget_(name) {
 // Tabs that rarely change are also remembered between taps (up to 20 minutes) in Apps Script's
 // shared cache, so most taps only read Slots and Signups from the sheet. Any change the app makes
 // to these tabs, and any hand edit to the sheet (onEdit), clears this memory right away.
-const SAVED_TABLES = ['Roster', 'Settings', 'Calendar', 'Announcements'];
+const SAVED_TABLES = ['Roster', 'Settings', 'Calendar'];
 const SAVED_KEYS = SAVED_TABLES.map(n => 'rows:' + n).concat(['schedule']);
 function savedCache_() { try { return typeof CacheService !== 'undefined' ? CacheService.getScriptCache() : null; } catch (e) { return null; } }
 // Each entry is saved as "parts:N" plus pieces key#0..key#N-1, so a whole school's schedule fits.
@@ -584,7 +592,8 @@ function settings_() {
   SETTINGS_ = {
     senderName: s['Sender name'] || 'Sub Coverage',
     replyTo: String(s['Reply-to email'] || '').trim(),
-    remindDays: Number(s['Reminder days before']) || 2,
+    remindDays: Number(s['Last call (school days before)']) || 2,
+    roundupDay: Math.max(1, WEEKDAYS_.findIndex(d => d.toLowerCase() === String(s['Weekly roundup day'] || 'Monday').trim().toLowerCase())),
     since: normDate_(s['Count covers since']),
     boardSize: Number(s['Thanks board size']) || 5,
     emailMode: /instant/i.test(s['Email delivery'] || '') ? 'instant' : 'digest',
@@ -656,6 +665,13 @@ function readSchedule_() {
   if (CACHE_) CACHE_.schedule = teachers;
   save_('schedule', teachers);
   return teachers;
+}
+
+// The nth school day after today (n = 1: the next school day)
+function nthSchoolDay_(cal, n) {
+  let d = today_();
+  for (let i = 0; i < n; i++) d = schoolDayFrom_(cal, fmtDate_(new Date(dateObj_(d).getTime() + 864e5)));
+  return d;
 }
 
 function rosterKey_(dept, name) { return (String(dept || '') + '|' + String(name || '')).toLowerCase().trim(); }
@@ -796,11 +812,15 @@ function state_() {
   const teachers = teachers_();
   const slots = readTable_(TABLES.slots);
   const slotById = {};
-  slots.forEach(s => { s.period = Number(s.period); s.signups = []; slotById[s.id] = s; });
+  slots.forEach(s => { s.period = Number(s.period); s.signups = []; s.volunteers = []; slotById[s.id] = s; });
+  // signups: the people covering. volunteers: people who offered and are waiting to be picked.
   readTable_(TABLES.signups).forEach(g => {
-    if (g.status === 'Active' && slotById[g.slotId]) slotById[g.slotId].signups.push(g);
+    const s = slotById[g.slotId];
+    if (!s) return;
+    if (g.status === 'Active' && g.kind !== KINDS.BACKUP) s.signups.push(g);
+    else if (g.status === 'Volunteer' || (g.status === 'Active' && g.kind === KINDS.BACKUP)) { if (g.kind === KINDS.BACKUP) g.kind = KINDS.FULL; s.volunteers.push(g); }
   });
-  slots.forEach(s => { s.fill = fillState_(s); });
+  slots.forEach(s => { s.fill = fillState_(s); s.fill.offers = s.volunteers.length; });
   // Lookups used thousands of times: build them once instead of scanning every request each time
   const byEmail = {}, away = {}, commits = {};
   teachers.forEach(t => { if (t.email && !byEmail[t.email]) byEmail[t.email] = t; });
@@ -816,7 +836,7 @@ function state_() {
 function fillState_(s) {
   const k = s.signups.map(g => g.kind);
   const full = k.indexOf(KINDS.FULL) > -1, first = k.indexOf(KINDS.FIRST) > -1, second = k.indexOf(KINDS.SECOND) > -1;
-  return { filled: full || (first && second), full, first, second, backups: k.filter(x => x === KINDS.BACKUP).length };
+  return { filled: full || (first && second), full, first, second };
 }
 
 function remainingKind_(f) { return f.first ? KINDS.SECOND : f.second ? KINDS.FIRST : KINDS.FULL; }
@@ -1022,6 +1042,7 @@ function notify_(st, to, subject, lines, intro, urgent) {
 }
 
 // One-tap buttons for an open period. Each opens a confirmation screen in the app; nothing happens until they confirm.
+// Tapping one offers to cover; the teacher who asked picks who actually covers.
 function claimButtons_(s) {
   const url = ScriptApp.getService().getUrl(), f = s.fill || {};
   const b = (label, kind, main) => '<a href="' + url + '?claim=' + encodeURIComponent(s.id) + '&kind=' + encodeURIComponent(kind) +
@@ -1029,12 +1050,25 @@ function claimButtons_(s) {
     (main ? 'background:#7A1F2E;color:#ffffff' : 'border:1px solid #7A1F2E;color:#7A1F2E') + '">' + label + '</a>';
   const out = [];
   if (!f.filled) {
-    if (!f.first && !f.second) out.push(b('Cover full period', KINDS.FULL, true));
+    if (!f.first && !f.second) out.push(b('I can cover the full period', KINDS.FULL, true));
     if (!f.first) out.push(b('First half', KINDS.FIRST));
     if (!f.second) out.push(b('Second half', KINDS.SECOND));
   }
-  out.push(b('Be a backup', KINDS.BACKUP));
   return out.join('');
+}
+
+// "Pick" button in the email to the teacher who asked (opens a confirm screen in the app)
+function pickButton_(signupId, name) {
+  return '<a href="' + ScriptApp.getService().getUrl() + '?pick=' + encodeURIComponent(signupId) +
+    '" style="display:inline-block;margin:4px 6px 4px 0;padding:8px 14px;border-radius:6px;text-decoration:none;font-weight:bold;background:#7A1F2E;color:#ffffff">Pick ' + esc_(name) + '</a>';
+}
+
+// Which emails a period has had: posted (everyone free emailed when posted), nudge, last (last call), remind
+function hasTag_(s, tag) { return String(s.emailed || '').split(',').indexOf(tag) > -1; }
+function tagSlot_(s, tag) {
+  if (hasTag_(s, tag)) return;
+  s.emailed = s.emailed ? s.emailed + ',' + tag : tag;
+  setCells_(TABLES.slots, s._row, { emailed: s.emailed });
 }
 
 function slotBlock_(st, s, isNew) {
@@ -1049,7 +1083,7 @@ function slotBlock_(st, s, isNew) {
 function candidates_(st, s, tally, anyDept) {
   const rq = teacherBy_(st, s.requester) || {}, reqSubject = rq.subject || '';
   return st.teachers
-    .filter(t => !s.signups.some(g => g.email === t.email))
+    .filter(t => !s.signups.some(g => g.email === t.email) && !(s.volunteers || []).some(g => g.email === t.email))
     .map(t => ({ t, av: availability_(st, t, s, anyDept) }))
     .filter(x => x.av)
     .map(x => {
@@ -1064,6 +1098,20 @@ function candidates_(st, s, tally, anyDept) {
       ((a.lunch ? 1 : 0) - (b.lunch ? 1 : 0)) || (a.load.total - b.load.total) || (a.covers - b.covers));
 }
 
+// People who offered and could still be picked: full-period offers first, then same subject, then fewest covers
+function volunteerViews_(st, s, tally) {
+  const rq = teacherBy_(st, s.requester) || {}, f = s.fill;
+  if (f.filled) return [];
+  return s.volunteers.map(g => {
+    const t = teacherBy_(st, g.email), av = t && availability_(st, t, s, true);
+    if (!av) return null;
+    if ((g.kind === KINDS.FIRST && f.first) || (g.kind === KINDS.SECOND && f.second)) return null;
+    const c = (tally || {})[g.email] || {};
+    return { id: g.id, email: g.email, name: t.name, subject: t.subject, dept: t.dept, otherDept: t.dept !== rq.dept, kind: g.kind, note: g.note || '',
+      same: sharesSubject_(t.subject, rq.subject || ''), tag: av.tag, lunch: av.lunch, load: av.load, covers: (c.teaching || 0) + (c.supervision || 0) };
+  }).filter(Boolean).sort((a, b) => ((a.kind === KINDS.FULL ? 0 : 1) - (b.kind === KINDS.FULL ? 0 : 1)) || (b.same - a.same) || (a.covers - b.covers) || a.name.localeCompare(b.name));
+}
+
 function signupViews_(st, s) {
   return s.signups.map(g => ({ id: g.id, kind: g.kind, name: nameOf_(st, g.email), email: g.email, subject: subjectOf_(st, g.email), dept: deptOf_(st, g.email), assigned: !!g.assignedBy }));
 }
@@ -1071,8 +1119,23 @@ function signupViews_(st, s) {
 function slotView_(st, s, extra) {
   return Object.assign({
     id: s.id, date: s.date, day: s.day, period: s.period, cls: s.cls, room: s.room, type: s.type, notes: s.notes,
-    requester: nameOf_(st, s.requester), requesterSubject: subjectOf_(st, s.requester), dept: deptOf_(st, s.requester), fill: s.fill
+    requester: nameOf_(st, s.requester), requesterSubject: subjectOf_(st, s.requester), dept: deptOf_(st, s.requester), fill: s.fill,
+    nudged: hasTag_(s, 'nudge')
   }, extra);
+}
+
+// One period as someone who might cover it sees it (Periods Needing a Sub, and the email-button page).
+// null if it isn't theirs to see: they can't cover it and haven't offered or been picked.
+function openView_(st, s, me, email) {
+  if (s.requester === email) return null;
+  const covering = s.signups.filter(g => g.email === email);
+  // An offer stops showing once someone else covers the period (it shows again if they drop out)
+  const offers = s.fill.filled ? [] : s.volunteers.filter(g => g.email === email);
+  const mine = covering.map(g => ({ id: g.id, kind: g.kind, assigned: !!g.assignedBy, offer: false }))
+    .concat(offers.map(g => ({ id: g.id, kind: g.kind, assigned: false, offer: true, note: g.note || '' })));
+  const av = availability_(st, me, s);
+  if (!mine.length && (!av || s.fill.filled)) return null;
+  return slotView_(st, s, { mine, avail: av, sameSubject: sharesSubject_(me.subject, subjectOf_(st, s.requester)) });
 }
 
 function classesOf_(t) {
@@ -1095,14 +1158,8 @@ function getClaimData(slotId) { return cached_(() => {
   const s = st.slotById[String(slotId)];
   const out = { claimOnly: true, today: today_(),
     me: { name: me.name, email, subject: me.subject, dept: me.dept, admin: who.admin, master: who.master, noSchedule: !!me.noSchedule }, slot: null };
-  if (!s || !live_(s) || s.date < out.today || s.requester === email) return out;
-  const mine = s.signups.filter(g => g.email === email);
-  const av = availability_(st, me, s);
-  if (!mine.length && (!av || s.fill.filled)) return out;
-  out.slot = slotView_(st, s, {
-    mine: mine.map(g => ({ id: g.id, kind: g.kind, assigned: !!g.assignedBy })),
-    avail: av, sameSubject: sharesSubject_(me.subject, subjectOf_(st, s.requester))
-  });
+  if (!s || !live_(s) || s.date < out.today) return out;
+  out.slot = openView_(st, s, me, email);
   return out;
 }); }
 
@@ -1120,19 +1177,11 @@ function getAppData_() {
   const scoped = live.filter(s => inScope(s.requester));
 
   const open = [];
-  live.forEach(s => {
-    if (s.requester === email) return;
-    const mine = s.signups.filter(g => g.email === email);
-    const av = availability_(st, me, s);
-    if (!mine.length && (!av || s.fill.filled)) return;
-    open.push(slotView_(st, s, {
-      mine: mine.map(g => ({ id: g.id, kind: g.kind, assigned: !!g.assignedBy })),
-      avail: av, sameSubject: sharesSubject_(me.subject, subjectOf_(st, s.requester))
-    }));
-  });
+  live.forEach(s => { const v = openView_(st, s, me, email); if (v) open.push(v); });
 
+  // Your own absences: who's covering, who offered (pick one), and who else is free in your department
   const requests = live.filter(s => s.requester === email)
-    .map(s => slotView_(st, s, { signups: signupViews_(st, s), candidates: candidates_(st, s, tally) }));
+    .map(s => slotView_(st, s, { signups: signupViews_(st, s), volunteers: volunteerViews_(st, s, tally), candidates: s.fill.filled ? [] : candidates_(st, s, tally) }));
 
   const calendar = {};
   const cal = calendarMap_();
@@ -1155,7 +1204,7 @@ function getAppData_() {
     if (s.fill.filled) return;
     const b = byDate[s.date] = byDate[s.date] || { date: s.date, day: s.day, needs: {}, mine: {} };
     b.needs[s.period] = (b.needs[s.period] || 0) + 1;
-    if (!s.signups.some(g => g.email === email) && availability_(st, me, s)) b.mine[s.period] = (b.mine[s.period] || 0) + 1;
+    if (!s.signups.some(g => g.email === email) && !s.volunteers.some(g => g.email === email) && availability_(st, me, s)) b.mine[s.period] = (b.mine[s.period] || 0) + 1;
   });
   const board = Object.keys(byDate).sort().slice(0, 15).map(k => {
     const b = byDate[k];
@@ -1172,13 +1221,6 @@ function getAppData_() {
     return b;
   });
 
-  const announcements = readTable_(TABLES.announcements)
-    .filter(a => a.status === 'Active' && (!a.until || normDate_(a.until) >= today))
-    .filter(a => who.master || !a.dept || a.dept === 'All' || a.dept === me.dept)
-    .map(a => ({ id: a.id, message: a.message, level: a.level, until: normDate_(a.until), by: nameOf_(st, a.by), created: a.created,
-      dept: a.dept || 'All', canRemove: who.master || (who.admin && a.dept === me.dept) }))
-    .sort((a, b) => ((b.level === 'Urgent') - (a.level === 'Urgent')) || (a.created < b.created ? 1 : -1));
-
   const all = Object.keys(tally).filter(k => inScope(k)).map(k => Object.assign({ total: tally[k].teaching + tally[k].supervision }, tally[k]));
   const mineT = all.find(x => x.email === email) || { teaching: 0, supervision: 0, tough: 0, superTough: 0, total: 0 };
   const thanks = {
@@ -1191,7 +1233,7 @@ function getAppData_() {
 
   const out = {
     me: { name: me.name, email, subject: me.subject, dept: me.dept, admin: who.admin, master: who.master, noSchedule: !!me.noSchedule },
-    today, since: cfg.since, calendar, myClasses: classesOf_(me), open, requests, thanks, out: outToday, board, announcements
+    today, since: cfg.since, calendar, myClasses: classesOf_(me), open, requests, thanks, out: outToday, board
   };
   if (who.admin) {
     out.admin = {
@@ -1200,8 +1242,8 @@ function getAppData_() {
       needs: scoped.filter(s => !s.fill.filled).map(s => {
         const rq = teacherBy_(st, s.requester) || {};
         let here = 0, other = 0;
-        st.teachers.forEach(t => { if (s.signups.some(g => g.email === t.email) || !availability_(st, t, s, true, true)) return; if (t.dept === rq.dept) here++; else other++; });
-        return slotView_(st, s, { signups: signupViews_(st, s), freeHere: here, freeOther: other });
+        st.teachers.forEach(t => { if (s.signups.some(g => g.email === t.email) || s.volunteers.some(g => g.email === t.email) || !availability_(st, t, s, true, true)) return; if (t.dept === rq.dept) here++; else other++; });
+        return slotView_(st, s, { signups: signupViews_(st, s), volunteers: volunteerViews_(st, s, tally), freeHere: here, freeOther: other });
       }),
       covered: scoped.filter(s => s.fill.filled).map(s => slotView_(st, s, { signups: signupViews_(st, s) })),
       tally: all.sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)),
@@ -1213,7 +1255,8 @@ function getAppData_() {
   return out;
 }
 
-// req = { forEmail?, notes, notify, days: [{ date, day, slots: [{ period, type, notes }] }] }
+// req = { forEmail?, notes, notify, days: [{ date, day, slots: [{ period, type, notes, cover? }] }] }
+// cover: someone already arranged to cover that period (their email). They're set as covering right away.
 function createRequest(req) {
   return withLock_(() => {
     const st = state_();
@@ -1244,7 +1287,18 @@ function createRequest(req) {
           throw new Error('Period ' + p + ' on ' + niceDate_(date) + ' is already requested.');
         }
         seen[key] = 1;
-        planned.push({ date, day, p, type: x.type === 'Supervision' ? 'Supervision' : 'Teaching', notes: String(x.notes || req.notes || '').slice(0, 500) });
+        let cover = '';
+        if (x.cover) {
+          const t = teacherBy_(st, x.cover);
+          if (!t || !t.active) throw new Error('That colleague isn’t on the roster.');
+          if (t.email === target.email) throw new Error('Pick someone other than the teacher who’s out.');
+          // Teachers pick from their own department; chairs and the office can pick from any
+          const anyDept = who.admin && canManage_(st, who, target.email);
+          if (!anyDept && t.dept !== target.dept) throw new Error(t.name + ' is in another department. Your chair can assign people from other departments.');
+          if (!availability_(st, t, { id: '', date, day, period: p, requester: target.email }, true)) throw new Error(t.name + ' isn’t free period ' + p + ' on ' + niceDate_(date) + '.');
+          cover = t.email;
+        }
+        planned.push({ date, day, p, cover, type: x.type === 'Supervision' ? 'Supervision' : 'Teaching', notes: String(x.notes || req.notes || '').slice(0, 500) });
       });
     });
     const requestId = newId_(), created = nowStr_(), ids = [];
@@ -1253,19 +1307,40 @@ function createRequest(req) {
       ids.push(id);
       return {
         id, requestId, created, requester: target.email, date: x.date, day: x.day, period: x.p,
-        cls: target.cells[x.p].code, room: target.cells[x.p].detail, type: x.type, notes: x.notes, status: 'Open', createdBy: who.email
+        cls: target.cells[x.p].code, room: target.cells[x.p].detail, type: x.type, notes: x.notes, status: 'Open', createdBy: who.email,
+        // Today or the next school day: everyone free is emailed now, so no last call is needed later
+        emailed: req.notify && !x.cover && isSoon_(x.date) ? 'posted' : ''
       };
     }));
     if (target.email !== who.email) {
       notify_(st, target.email, 'Coverage requested for you', planned.map(x => niceDate_(x.date) + ', ' + x.day + ' day, period ' + x.p + ' (' + x.type.toLowerCase() + ')'),
         who.me.name + ' posted a coverage request for you:', planned.some(x => isSoon_(x.date)));
     }
-    const n = req.notify ? notifyCandidates_(ids) : { sent: 0, queued: 0 };
-    return () => ({ data: getAppData(), sent: n.sent, queued: n.queued });
+    // Periods with someone already arranged: they're covering now, and get one email
+    const arranged = planned.map((x, i) => Object.assign({ id: ids[i] }, x)).filter(x => x.cover);
+    if (arranged.length) {
+      const st2 = state_(), rows = [], per = {};
+      arranged.forEach(x => {
+        const s2 = st2.slotById[x.id], t2 = teacherBy_(st2, x.cover);
+        rows.push(Object.assign({ id: newId_(), slotId: x.id, email: x.cover, kind: KINDS.FULL, created, status: 'Active',
+          assignedBy: who.email !== target.email ? who.email : '', note: '' }, snapshot_(st2, t2, s2)));
+        (st2.commits[x.date + '|' + x.cover] = st2.commits[x.date + '|' + x.cover] || []).push({ period: x.p, slotId: x.id });
+        (per[x.cover] = per[x.cover] || []).push(s2);
+      });
+      appendRows_(TABLES.signups, rows);
+      Object.keys(per).forEach(e => notify_(st2, e, 'You’re covering for ' + target.name, per[e].map(s2 => slotLine_(st2, s2) + (s2.notes ? '. Notes: ' + s2.notes : '')),
+        who.me.name + ' put you down to cover:', per[e].some(s2 => isSoon_(s2.date))));
+    }
+    const open = planned.map((x, i) => x.cover ? '' : ids[i]).filter(Boolean);
+    const n = req.notify && open.length ? notifyCandidates_(open) : { sent: 0, queued: 0 };
+    return () => ({ data: getAppData(), sent: n.sent, queued: n.queued, arranged: arranged.length });
   });
 }
 
-// force: email everyone now (the "Email free colleagues" button). Returns { sent, queued }.
+// Emails free colleagues about new periods. Today or the next school day: everyone free, right away.
+// Later dates: only people who chose instant emails; everyone else sees them in the app, the weekly
+// roundup, and (if still uncovered) the last call. force: everyone now (the "Email free colleagues"
+// button, once per period). Returns { sent, queued }.
 function notifyCandidates_(slotIds, force) {
   const st = state_();
   const per = {};
@@ -1273,42 +1348,51 @@ function notifyCandidates_(slotIds, force) {
     const s = st.slotById[id];
     if (!s || !live_(s) || s.fill.filled) return;
     st.teachers.forEach(t => {
-      if (s.signups.some(g => g.email === t.email)) return;
+      if (s.signups.some(g => g.email === t.email) || s.volunteers.some(g => g.email === t.email)) return;
       if (availability_(st, t, s)) (per[t.email] = per[t.email] || []).push(s);
     });
+    if (force) tagSlot_(s, 'nudge');
   });
   let sent = 0, queued = 0;
   Object.keys(per).forEach(e => {
     const now = (force || wantsInstant_(st, e)) ? per[e] : per[e].filter(s => isSoon_(s.date));
-    if (now.length < per[e].length) queued++;   // the rest show up as NEW in their next digest
+    if (now.length < per[e].length) queued++;   // the rest show up in the app and the weekly roundup
     if (!now.length) return;
     sendHtml_(e, 'Coverage needed: ' + nameOf_(st, now[0].requester) + ', ' + niceDate_(now[0].date),
-      '<p>Your schedule shows you’re free for ' + (now.length > 1 ? 'these periods' : 'this period') + ':</p>' + now.map(s => slotBlock_(st, s, false)).join(''));
+      '<p>Your schedule shows you’re free for ' + (now.length > 1 ? 'these periods' : 'this period') + '. If you can cover, tap a button to offer; ' + nameOf_(st, now[0].requester) + ' picks who covers.</p>' + now.map(s => slotBlock_(st, s, false)).join(''));
     sent++;
   });
   return { sent, queued };
 }
 
-function signUp(slotId, kind) {
+// Offer to cover a period (full or a half), with an optional note. The teacher who asked picks who covers.
+function volunteer(slotId, kind, note) {
   return withLock_(() => {
     const st = state_();
     const who = me_(st), email = who.email, me = who.me;
     const s = st.slotById[slotId];
     if (!me) throw new Error('You’re not on the roster yet.');
     if (!s || !live_(s)) throw new Error('That request was cancelled.');
-    if ([KINDS.FULL, KINDS.FIRST, KINDS.SECOND, KINDS.BACKUP].indexOf(kind) < 0) throw new Error('Unknown sign-up type.');
-    if (s.signups.some(g => g.email === email)) throw new Error('You’re already signed up for this one.');
+    if (s.date < today_()) throw new Error('That day has already passed.');
+    if ([KINDS.FULL, KINDS.FIRST, KINDS.SECOND].indexOf(kind) < 0) throw new Error('Pick the full period or a half.');
+    if (s.signups.some(g => g.email === email)) throw new Error('You’re already covering this one.');
+    if (s.volunteers.some(g => g.email === email)) throw new Error('You’ve already offered to cover this one.');
     if (!availability_(st, me, s)) throw new Error('Your schedule shows you aren’t free then.');
     const f = s.fill;
-    if (kind !== KINDS.BACKUP) {
-      if (f.filled) throw new Error('Already covered. You can still sign up as backup.');
-      if (kind === KINDS.FULL && (f.first || f.second)) throw new Error('Half of this period is taken. Pick the open half.');
-      if (kind === KINDS.FIRST && f.first) throw new Error('The first half is taken.');
-      if (kind === KINDS.SECOND && f.second) throw new Error('The second half is taken.');
+    if (f.filled) throw new Error('Someone is already covering this period. Thanks for offering!');
+    if (kind === KINDS.FULL && (f.first || f.second)) throw new Error('Half of this period is already covered. You can offer the open half.');
+    if (kind === KINDS.FIRST && f.first) throw new Error('The first half is already covered.');
+    if (kind === KINDS.SECOND && f.second) throw new Error('The second half is already covered.');
+    note = String(note || '').trim().slice(0, 200);
+    const id = newId_();
+    appendRow_(TABLES.signups, { id, slotId, email, kind, created: nowStr_(), status: 'Volunteer', assignedBy: '', note });
+    // The teacher who asked hears right away if it's soon (or they chose instant emails), with a Pick button.
+    // Otherwise it's in their next morning update, which lists everyone who offered.
+    if (isSoon_(s.date) || wantsInstant_(st, s.requester)) {
+      sendHtml_(s.requester, me.name + ' can cover ' + (kind === KINDS.FULL ? '' : 'the ' + kind.toLowerCase() + ' of ') + 'period ' + s.period + ', ' + niceDate_(s.date),
+        '<p>' + esc_(me.name) + ' offered to cover ' + (kind === KINDS.FULL ? 'the full period' : 'the ' + esc_(kind.toLowerCase())) + ':</p><ul><li>' + esc_(slotLine_(st, s)) + '</li>' +
+        (note ? '<li>Note: ' + esc_(note) + '</li>' : '') + '</ul><p>' + pickButton_(id, me.name) + '</p><p style="color:#5B6475">Others may offer too. Pick whoever is the best fit, in this email or the app.</p>');
     }
-    const snap = kind === KINDS.BACKUP ? {} : snapshot_(st, me, s);
-    appendRow_(TABLES.signups, Object.assign({ id: newId_(), slotId, email, kind, created: nowStr_(), status: 'Active', assignedBy: '' }, snap));
-    notify_(st, s.requester, me.name + ' signed up (' + kind.toLowerCase() + ')', [slotLine_(st, s)], '', isSoon_(s.date));
     return () => getAppData();
   });
 }
@@ -1317,15 +1401,16 @@ function cancelSignup(signupId) {
   return withLock_(() => {
     const st = state_();
     const who = me_(st);
-    const g = readTable_(TABLES.signups).find(x => x.id === signupId && x.status === 'Active');
+    const g = readTable_(TABLES.signups).find(x => x.id === signupId && (x.status === 'Active' || x.status === 'Volunteer'));
     const s = g && st.slotById[g.slotId];
-    if (!g || (g.email !== who.email && !(s && canManage_(st, who, s.requester)))) throw new Error('Couldn’t find that sign-up.');
+    if (!g || (g.email !== who.email && !(s && (s.requester === who.email || canManage_(st, who, s.requester))))) throw new Error('Couldn’t find that sign-up.');
     setCells_(TABLES.signups, g._row, { status: 'Cancelled' });
-    if (s && live_(s)) {
+    // Taking back an offer is quiet; only someone who was covering sets off emails
+    if (s && live_(s) && g.status === 'Active' && g.kind !== KINDS.BACKUP) {
       if (g.email !== who.email) notify_(st, g.email, 'You’re no longer covering', [slotLine_(st, s)], who.me.name + ' removed you from this period:', isSoon_(s.date));
       if (s.requester !== who.email) {
         notify_(st, s.requester, nameOf_(st, g.email) + ' is no longer covering (' + g.kind.toLowerCase() + ')', [slotLine_(st, s)],
-          'Open the tracker to see who else is free, or use a backup.', isSoon_(s.date));
+          'Open the tracker to pick someone else who offered, or see who else is free.', isSoon_(s.date));
       }
     }
     return () => getAppData();
@@ -1339,50 +1424,113 @@ function cancelSlot(slotId) {
     const s = st.slotById[slotId];
     if (!s || (s.requester !== who.email && !canManage_(st, who, s.requester))) throw new Error('Couldn’t find that request.');
     setCells_(TABLES.slots, s._row, { status: 'Cancelled' });
-    s.signups.forEach(g => notify_(st, g.email, 'Coverage no longer needed', [slotLine_(st, s)], 'Thanks for signing up. This one was cancelled.', isSoon_(s.date)));
+    s.signups.concat(s.volunteers).forEach(g => notify_(st, g.email, 'Coverage no longer needed', [slotLine_(st, s)], 'Thanks for offering. This one was cancelled.', isSoon_(s.date)));
     if (s.requester !== who.email) notify_(st, s.requester, 'Your coverage request was cancelled', [slotLine_(st, s)], who.me.name + ' cancelled this request:', isSoon_(s.date));
     return () => getAppData();
   });
 }
 
-function assignBackup(signupId) {
-  return withLock_(() => {
-    const st = state_();
-    const who = me_(st);
-    const g = readTable_(TABLES.signups).find(x => x.id === signupId && x.status === 'Active' && x.kind === KINDS.BACKUP);
-    const s = g && st.slotById[g.slotId];
-    if (!s || (s.requester !== who.email && !canManage_(st, who, s.requester))) throw new Error('Couldn’t find that backup.');
-    if (s.fill.filled) throw new Error('This period is already covered.');
-    const t = teacherBy_(st, g.email);
-    if (!availability_(st, t, s, true)) throw new Error(nameOf_(st, g.email) + ' isn’t free anymore.');
-    const kind = remainingKind_(s.fill);
-    setCells_(TABLES.signups, g._row, Object.assign({ kind }, snapshot_(st, t, s)));
-    notify_(st, g.email, 'You’re covering (' + kind.toLowerCase() + ')', [slotLine_(st, s)], who.me.name + ' moved you from backup to covering:', isSoon_(s.date));
-    return () => getAppData();
-  });
-}
-
-function adminAssign(slotId, email) {
+// Pick who covers: one of the people who offered, or anyone free. The teacher who asked can pick from
+// their own department; chairs and the office can pick from any department.
+function pickCover(slotId, email) {
   return withLock_(() => {
     const st = state_();
     const who = me_(st);
     const s = st.slotById[slotId];
+    if (!who.me) throw new Error('You’re not on the roster yet.');
     if (!s || !live_(s)) throw new Error('That request was cancelled.');
-    if (!canManage_(st, who, s.requester)) throw new Error('Only that department’s admin can assign coverage.');
+    const isRequester = s.requester === who.email, manager = canManage_(st, who, s.requester);
+    if (!isRequester && !manager) throw new Error('Only the teacher who asked, or their chair, can pick who covers.');
     if (s.fill.filled) throw new Error('This period is already covered.');
     const t = teacherBy_(st, email);
     if (!t) throw new Error('That teacher isn’t on the roster.');
+    const rq = teacherBy_(st, s.requester) || {};
+    if (!(who.admin && manager) && t.dept !== rq.dept) throw new Error(t.name + ' is in another department. Your chair can assign people from other departments.');
+    if (s.signups.some(g => g.email === t.email)) throw new Error(t.name + ' is already covering this period.');
     if (!availability_(st, t, s, true)) throw new Error(t.name + ' isn’t free then.');
-    const existing = s.signups.find(g => g.email === t.email);
-    if (existing && existing.kind !== KINDS.BACKUP) throw new Error(t.name + ' is already covering this period.');
-    const kind = remainingKind_(s.fill);
-    const fields = Object.assign({ kind, assignedBy: who.email }, snapshot_(st, t, s));
-    if (existing) setCells_(TABLES.signups, existing._row, fields);
-    else appendRow_(TABLES.signups, Object.assign({ id: newId_(), slotId, email: t.email, created: nowStr_(), status: 'Active' }, fields));
-    const lines = [slotLine_(st, s)].concat(s.notes ? ['Notes: ' + s.notes] : []);
-    notify_(st, t.email, 'You’ve been assigned to cover (' + kind.toLowerCase() + ')', lines, who.me.name + ' assigned you to cover:', isSoon_(s.date));
-    if (s.requester !== who.email) notify_(st, s.requester, t.name + ' was assigned to cover (' + kind.toLowerCase() + ')', [slotLine_(st, s)], '', isSoon_(s.date));
+    const offer = s.volunteers.find(g => g.email === t.email);
+    let kind = remainingKind_(s.fill);
+    if (offer && offer.kind !== KINDS.FULL) {
+      if ((offer.kind === KINDS.FIRST && s.fill.first) || (offer.kind === KINDS.SECOND && s.fill.second)) throw new Error(t.name + ' offered the ' + offer.kind.toLowerCase() + ', and it’s already covered.');
+      kind = offer.kind;
+    }
+    const fields = Object.assign({ kind, status: 'Active', assignedBy: isRequester ? '' : who.email }, snapshot_(st, t, s));
+    if (offer) setCells_(TABLES.signups, offer._row, fields);
+    else appendRow_(TABLES.signups, Object.assign({ id: newId_(), slotId, email: t.email, created: nowStr_(), note: '' }, fields));
+    const soon = isSoon_(s.date), lines = [slotLine_(st, s)].concat(s.notes ? ['Notes: ' + s.notes] : []);
+    notify_(st, t.email, 'You’re covering (' + kind.toLowerCase() + ')', lines, who.me.name + (isRequester ? ' picked you to cover:' : ' assigned you to cover:'), soon);
+    if (!isRequester) notify_(st, s.requester, t.name + ' will cover (' + kind.toLowerCase() + ')', [slotLine_(st, s)], who.me.name + ' assigned them.', soon);
+    // Once the period is covered, everyone else who offered hears that it's taken care of
+    const filled = kind === KINDS.FULL || (kind === KINDS.FIRST && s.fill.second) || (kind === KINDS.SECOND && s.fill.first);
+    if (filled) s.volunteers.filter(g => g.email !== t.email).forEach(g =>
+      notify_(st, g.email, 'Thanks for offering', [slotLine_(st, s)], nameOf_(st, s.requester) + ' has coverage for this period now, so you’re free.', soon));
     return () => getAppData();
+  });
+}
+// Older name, kept so existing links and scripts keep working
+function adminAssign(slotId, email) { return pickCover(slotId, email); }
+
+/* ---------- Change who covered (chairs and the office, after the day) ---------- */
+
+// Plans change on the day: the person picked got sick, or nobody was picked and someone stepped in.
+// From the Calendar tab, a chair or the office records who really covered a period that has
+// already happened (or is happening today). Payroll and the tally follow the record.
+
+// Everyone who could be listed: people who were free that period first, then everyone else.
+function coverChoices(slotId) { return cached_(() => {
+  const st = state_(), who = me_(st), s = st.slotById[slotId];
+  if (!s || !live_(s)) throw new Error('That request was cancelled.');
+  if (!canManage_(st, who, s.requester)) throw new Error('Only that department’s chair or the office can change who covered.');
+  const rq = teacherBy_(st, s.requester) || {};
+  const people = st.teachers
+    .filter(t => t.active && t.email && !t.noSchedule && t.email !== s.requester)
+    .map(t => ({ email: t.email, name: t.name, subject: t.subject, dept: t.dept, otherDept: t.dept !== rq.dept,
+      free: s.signups.some(g => g.email === t.email) || !!availability_(st, t, s, true, true) }))
+    .sort((a, b) => (b.free - a.free) || (a.otherDept - b.otherDept) || a.name.localeCompare(b.name));
+  return { slotId, people };
+}); }
+
+// parts: { 'Full': email } or { 'First half': email, 'Second half': email }. A blank email means nobody.
+// Covers that didn't happen are kept in the sheet, marked "Changed", so there's a record.
+// Nobody is emailed: the day has already happened.
+function recordCover(slotId, parts) {
+  return withLock_(() => {
+    const st = state_(), who = me_(st), s = st.slotById[slotId];
+    if (!who.me) throw new Error('You’re not on the roster yet.');
+    if (!s || !live_(s)) throw new Error('That request was cancelled.');
+    if (!canManage_(st, who, s.requester)) throw new Error('Only that department’s chair or the office can change who covered.');
+    if (s.date > today_()) throw new Error('This is for days that have already happened. For upcoming days, pick who covers in the Admin tab.');
+    const norm = e => String(e || '').trim().toLowerCase();
+    parts = parts || {};
+    let want = {};
+    if (Object.prototype.hasOwnProperty.call(parts, KINDS.FULL)) want[KINDS.FULL] = norm(parts[KINDS.FULL]);
+    else {
+      want[KINDS.FIRST] = norm(parts[KINDS.FIRST]);
+      want[KINDS.SECOND] = norm(parts[KINDS.SECOND]);
+      if (want[KINDS.FIRST] && want[KINDS.FIRST] === want[KINDS.SECOND]) want = { [KINDS.FULL]: want[KINDS.FIRST] };
+    }
+    Object.keys(want).forEach(k => {
+      if (!want[k]) { delete want[k]; return; }
+      const t = teacherBy_(st, want[k]);
+      if (!t || !t.active) throw new Error('That person isn’t on the roster.');
+      if (t.email === s.requester) throw new Error(t.name + ' is the teacher who was out.');
+      if (commitments_(st, t.email, s.date).some(c => c.period === s.period && c.slotId !== s.id))
+        throw new Error(t.name + ' is already recorded covering another class that period. Change that one first.');
+    });
+    const stamp = who.me.name + ', ' + today_();
+    const kept = {};
+    s.signups.forEach(g => {
+      if (want[g.kind] === g.email && !kept[g.kind]) { kept[g.kind] = true; return; }
+      setCells_(TABLES.signups, g._row, { status: 'Changed', note: (g.note ? g.note + ' · ' : '') + 'Changed by ' + stamp });
+    });
+    const rows = Object.keys(want).filter(k => !kept[k]).map(k => {
+      const t = teacherBy_(st, want[k]);
+      return Object.assign({ id: newId_(), slotId, email: t.email, kind: k, created: nowStr_(), status: 'Active',
+        assignedBy: who.email, note: 'Recorded by ' + stamp }, snapshot_(st, t, s));
+    });
+    if (rows.length) appendRows_(TABLES.signups, rows);
+    const month = String(s.date).slice(0, 7);
+    return () => ({ month: adminMonth_(month), data: getAppData_() });
   });
 }
 
@@ -1392,7 +1540,9 @@ function nudge_(slotId) {
   const who = me_(st);
   const s = st.slotById[slotId];
   if (!s || (s.requester !== who.email && !canManage_(st, who, s.requester))) throw new Error('Couldn’t find that request.');
-  return { data: getAppData(), sent: notifyCandidates_([slotId], true).sent };
+  if (hasTag_(s, 'nudge')) throw new Error('Free colleagues were already emailed about this period. It also goes out in the weekly roundup and the last call.');
+  const sent = notifyCandidates_([slotId], true).sent;
+  return { data: getAppData(), sent };
 }
 
 // The "who's free" list for one period, loaded when a chair or the office taps it in the Admin tab
@@ -1403,42 +1553,35 @@ function adminCandidates(slotId) { return cached_(() => {
   return candidates_(st, s, tally_(st, settings_().since), true);
 }); }
 
-/* ---------- Announcements ---------- */
-
-// a = { message, level: 'Normal' | 'Urgent', until: 'yyyy-mm-dd', email: bool, dept: 'All' or a department (masters only) }
-function adminPostAnnouncement(a) {
-  return withLock_(() => {
-    const st = state_();
-    const who = me_(st);
-    if (!who.admin) throw new Error('Only admins can post announcements.');
-    const message = String((a && a.message) || '').trim().slice(0, 600);
-    if (!message) throw new Error('Write a message first.');
-    const until = normDate_(a.until) || today_();
-    if (until < today_()) throw new Error('“Show until” has already passed.');
-    const level = a.level === 'Urgent' ? 'Urgent' : 'Normal';
-    // Department admins post to their department; masters choose a department or the whole school
-    const dept = who.master ? (a.dept || 'All') : who.me.dept;
-    appendRow_(TABLES.announcements, { id: newId_(), created: nowStr_(), by: who.email, message, level, until, status: 'Active', dept });
-    if (a.email) {
-      const subject = (level === 'Urgent' ? 'All hands: ' : 'Announcement: ') + (message.length > 60 ? message.slice(0, 57) + '…' : message);
-      st.teachers.filter(t => t.email && t.active && (dept === 'All' || t.dept === dept))
-        .forEach(t => notify_(st, t.email, subject, [message], who.me.name + ' posted:', level === 'Urgent'));
-    }
-    return () => getAppData();
+// The request form's "Already arranged with someone?" list: for each class period that day,
+// who's free. Teachers see their own department; chairs and the office see every department.
+function freeForRequest(date, day, forEmail) { return cached_(() => {
+  const st = state_(), who = me_(st);
+  if (!who.me) throw new Error('You’re not on the roster yet.');
+  let target = who.me;
+  if (forEmail && String(forEmail).toLowerCase() !== who.email) {
+    target = teacherBy_(st, forEmail);
+    if (!target || !canManage_(st, who, target.email)) throw new Error('Only that department’s admin can request coverage for them.');
+  }
+  date = normDate_(date);
+  day = calendarMap_()[date] || day;
+  if (!date || !CONFIG.DAYS[day]) return { date, day, periods: {} };
+  const anyDept = who.admin && canManage_(st, who, target.email), periods = {};
+  CONFIG.DAYS[day].forEach(p => {
+    if (kind_(target.cells[p]) !== 'busy') return;
+    const slot = { id: '', date, day, period: p, requester: target.email };
+    periods[p] = st.teachers.map(t => ({ t, av: (anyDept || t.dept === target.dept) ? availability_(st, t, slot, true) : null }))
+      .filter(x => x.av)
+      .map(x => ({ email: x.t.email, name: x.t.name, subject: x.t.subject, dept: x.t.dept, otherDept: x.t.dept !== target.dept, lunch: !!x.av.lunch }))
+      .sort((a, b) => (a.otherDept - b.otherDept) || (sharesSubject_(b.subject, target.subject) - sharesSubject_(a.subject, target.subject)) || a.name.localeCompare(b.name));
   });
-}
+  return { date, day, periods };
+}); }
 
-function adminRemoveAnnouncement(id) {
-  return withLock_(() => {
-    const st = state_();
-    const who = me_(st);
-    const a = readTable_(TABLES.announcements).find(x => x.id === id);
-    if (!a) throw new Error('Couldn’t find that announcement.');
-    if (!who.master && !(who.admin && a.dept === who.me.dept)) throw new Error('Only admins can remove announcements.');
-    setCells_(TABLES.announcements, a._row, { status: 'Removed' });
-    return () => getAppData();
-  });
-}
+/* ---------- Announcements (removed Dec 2026) ---------- */
+
+// Announcements and "All hands on deck" were removed to keep things simple. An old Announcements
+// tab in the sheet is simply ignored.
 
 /* ---------- Payroll ---------- */
 
@@ -1537,7 +1680,13 @@ function installDailyTrigger() {
   SpreadsheetApp.getUi().alert('Daily emails are on. They go out around ' + hours.map(h => (h % 12 || 12) + (h < 12 ? ' AM' : ' PM')).join(' and ') + '.');
 }
 
-// The daily digest: one email per person with everything since the last one.
+// The morning update. Each person gets at most one email, and only when there's something for them:
+//  - updates held for them (you were picked, a request you offered on was cancelled, ...)
+//  - what they're covering today or the next school day
+//  - their own absences: people who offered (with Pick buttons), or a one-time "still needs coverage"
+//  - once a week (Weekly roundup day): open periods they could cover
+//  - last call: a period that's close and still has no one covering or offering goes once to everyone free
+//  - chairs and the office: their periods that are close and still uncovered
 // (Named dailyReminder so triggers set up by older versions keep working.)
 function dailyReminder() { return cached_(() => dailyReminder_()); }
 function dailyReminder_() {
@@ -1546,11 +1695,16 @@ function dailyReminder_() {
   const cfg = settings_();
   const props = PropertiesService.getScriptProperties();
   const last = props.getProperty('lastDigest') || '';
-  const today = today_();
-  const soon = schoolDayFrom_(calendarMap_(), fmtDate_(new Date(Date.now() + 864e5)));
-  const limit = fmtDate_(new Date(Date.now() + cfg.remindDays * 864e5));
+  const today = today_(), cal = calendarMap_();
+  const soon = nthSchoolDay_(cal, 1), callBy = nthSchoolDay_(cal, cfg.remindDays);
   const live = st.slots.filter(s => live_(s) && s.date >= today).sort(bySlot_);
   const queued = readTable_(TABLES.outbox).filter(o => o.status === 'Queued');
+  const offersOf = s => volunteerViews_(st, s, null);
+  // Close and still open: a period with offers waiting needs a pick, not more people emailed
+  const close = live.filter(s => !s.fill.filled && s.date <= callBy);
+  const lastCall = close.filter(s => !hasTag_(s, 'last') && !hasTag_(s, 'posted') && !offersOf(s).length);
+  const remind = close.filter(s => !hasTag_(s, 'remind'));
+  const roundup = roundupDue_(cal, cfg, props.getProperty('lastRoundup') || '');
   const sections = {};
   const add = (e, title, html) => { if (!e) return; (sections[e] = sections[e] || []).push('<h3 style="margin:18px 0 6px;font-size:16px">' + esc_(title) + '</h3>' + html); };
   const list = lines => '<ul>' + lines.map(l => '<li>' + esc_(l) + '</li>').join('') + '</ul>';
@@ -1558,37 +1712,56 @@ function dailyReminder_() {
     let lines = []; try { lines = JSON.parse(o.lines); } catch (err) {}
     return '<p style="margin:8px 0 2px"><b>' + esc_(o.subject) + '</b>' + (o.intro ? '<br>' + esc_(o.intro) : '') + '</p>' + list(lines);
   }).join('');
+  const taken = (s, e) => s.signups.some(g => g.email === e) || s.volunteers.some(g => g.email === e);
 
   st.teachers.filter(t => t.email && t.active).forEach(t => {
-    const e = t.email, instant = wantsInstant_(st, e);
-    // 1. Updates that were held for the digest
+    const e = t.email;
+    // 1. Updates that were held for this email
     const mine = queued.filter(o => o.to === e);
     if (mine.length) add(e, 'Updates', updates(mine));
     // 2. What they're covering today or the next school day
-    const covers = live.filter(s => s.date <= soon && s.signups.some(g => g.email === e && g.kind !== KINDS.BACKUP));
+    const covers = live.filter(s => s.date <= soon && s.signups.some(g => g.email === e));
     if (covers.length) add(e, 'You’re covering', list(covers.map(s => {
       const g = s.signups.find(x => x.email === e);
       return slotLine_(st, s) + (g.kind !== KINDS.FULL ? ' [' + g.kind.toLowerCase() + ']' : '') + (s.notes ? '. Notes: ' + s.notes : '');
     })));
-    // 3. Their own absences that still need coverage soon
-    const short = live.filter(s => s.requester === e && !s.fill.filled && s.date <= limit);
-    if (short.length) add(e, 'Your absences still need coverage', list(short.map(s => slotLine_(st, s) +
-      (s.fill.backups ? ' (' + s.fill.backups + ' backup' + (s.fill.backups > 1 ? 's' : '') + ' available)' : ''))));
-    // 4. Periods they could cover (digest people only; instant people already got these). Sent when something is new.
-    if (!instant && !t.noSchedule) {
-      const open = live.filter(s => !s.fill.filled && !s.signups.some(g => g.email === e) && availability_(st, t, s));
-      const isNew = s => !last || s.created > last;
-      if (open.some(isNew)) add(e, 'Periods you could cover', '<p style="margin:4px 0">Tap a button to sign up. You’ll confirm in the app first.</p>' +
-        open.map(s => slotBlock_(st, s, isNew(s))).join(''));
+    // 3. Their own absences: new offers (or any offers, once it's close), and periods close with no one at all
+    const own = live.filter(s => s.requester === e && !s.fill.filled);
+    const picks = own.filter(s => {
+      const o = offersOf(s);
+      if (!o.length) return false;
+      if (remind.indexOf(s) > -1) return true;   // close: remind them once, with everyone who offered
+      return o.some(v => { const g = s.volunteers.find(x => x.id === v.id); return !last || (g && g.created > last); });
+    });
+    if (picks.length) add(e, 'People offered to cover your class', picks.map(s =>
+      '<p style="margin:10px 0 4px"><b>' + esc_(slotLine_(st, s)) + '</b></p>' + offersOf(s).map(v =>
+        '<div style="margin:4px 0 8px">' + esc_(v.name + (v.kind !== KINDS.FULL ? ' (' + v.kind.toLowerCase() + ')' : '') + (v.note ? ': “' + v.note + '”' : '')) +
+        '<br>' + pickButton_(v.id, v.name) + '</div>').join('')).join('') +
+      '<p style="margin:4px 0;color:#5B6475">Full-period offers are listed first. Pick whoever is the best fit.</p>');
+    const bare = own.filter(s => remind.indexOf(s) > -1 && !offersOf(s).length);
+    if (bare.length) add(e, 'Your absences still need coverage', list(bare.map(s => slotLine_(st, s))) +
+      '<p style="margin:4px 0">Free colleagues are getting a last-call email about ' + (bare.length > 1 ? 'these' : 'this') + '. If you’ve arranged someone, pick them in the app.</p>');
+    if (!t.noSchedule) {
+      // 4. Last call: close, nobody covering or offering
+      const call = lastCall.filter(s => !taken(s, e) && availability_(st, t, s));
+      if (call.length) add(e, 'Still needs a sub', '<p style="margin:4px 0">Coming up soon, and no one has offered yet. Tap a button if you can help.</p>' +
+        call.map(s => slotBlock_(st, s, false)).join(''));
+      // 5. Weekly roundup: open periods they could cover (the next three weeks)
+      if (roundup) {
+        const until = fmtDate_(new Date(dateObj_(today).getTime() + 21 * 864e5));
+        const open = live.filter(s => !s.fill.filled && s.date <= until && call.indexOf(s) < 0 && !taken(s, e) && availability_(st, t, s));
+        if (open.length) add(e, 'Periods you could cover', '<p style="margin:4px 0">Your weekly list. Tap a button to offer; the teacher who asked picks who covers.</p>' +
+          open.map(s => slotBlock_(st, s, false)).join(''));
+      }
     }
-    // 5. Chairs: their department's uncovered periods soon. Masters: the whole school.
+    // 6. Chairs: their department's close, uncovered periods. Masters: the whole school.
     if (/admin|master/i.test(t.role)) {
       const master = /master/i.test(t.role);
-      const gaps = live.filter(s => !s.fill.filled && s.date <= limit && (master || deptOf_(st, s.requester) === t.dept));
-      if (gaps.length) add(e, (master ? 'School' : 'Department') + ': still uncovered', list(gaps.map(s => {
-        const d = deptOf_(st, s.requester);
-        return (master && d ? '[' + d + '] ' : '') + slotLine_(st, s);
-      })) + '<p style="margin:4px 0">You can assign someone in the Admin tab.</p>');
+      const gaps = close.filter(s => master || deptOf_(st, s.requester) === t.dept);
+      if (gaps.length) add(e, (master ? 'School' : 'Department') + ': coming up and still uncovered', list(gaps.map(s => {
+        const d = deptOf_(st, s.requester), n = offersOf(s).length;
+        return (master && d ? '[' + d + '] ' : '') + slotLine_(st, s) + (n ? ' (' + n + ' offered, waiting to be picked)' : '');
+      })) + '<p style="margin:4px 0">You can pick or assign someone in the Admin tab.</p>');
     }
   });
   // Queued updates for anyone no longer on the active roster still go out
@@ -1596,10 +1769,24 @@ function dailyReminder_() {
   queued.forEach(o => { if (!st.teachers.some(t => t.email === o.to && t.active)) (leftover[o.to] = leftover[o.to] || []).push(o); });
   Object.keys(leftover).forEach(e => add(e, 'Updates', updates(leftover[e])));
 
-  Object.keys(sections).forEach(e => sendHtml_(e, 'Sub coverage: your daily update', sections[e].join('')));
+  Object.keys(sections).forEach(e => sendHtml_(e, roundup ? 'Sub coverage: this week' : 'Sub coverage: your morning update', sections[e].join('')));
   queued.forEach(o => setCells_(TABLES.outbox, o._row, { status: 'Sent' }));
+  lastCall.forEach(s => tagSlot_(s, 'last'));
+  remind.forEach(s => tagSlot_(s, 'remind'));
+  if (roundup) props.setProperty('lastRoundup', today);
   props.setProperty('lastDigest', nowStr_());
   return Object.keys(sections).length;
+}
+
+// The weekly roundup goes out on the Weekly roundup day, or the first school day after it that week
+// (if that day is a day off). Once a week at most.
+function roundupDue_(cal, cfg, lastRoundup) {
+  const today = today_(), d = dateObj_(today), wd = d.getDay();
+  if (wd === 0 || wd === 6 || cal[today] === 'No school') return false;
+  const back = (wd - cfg.roundupDay + 7) % 7;
+  if (back > 4) return false;
+  const day = fmtDate_(new Date(d.getTime() - back * 864e5));
+  return !lastRoundup || lastRoundup < day;
 }
 
 /* ===== Demo school: Science (real schedule, disguised names), Math (fictional), and the principal's office ===== */
@@ -1715,7 +1902,6 @@ function demoHistory(cal){
         add(first,'First half',assigned);
         var rest=candidates_(st,s,tally,cross); if(rest.length) add(pick(rest.slice(0,3)),'Second half',assigned);
       } else add(first,'Full',assigned);
-      if(rnd()<.1){var b=candidates_(st,s,tally,false); if(b.length) add(pick(b),'Backup',false);}
     });
   });
   slotRows.forEach(function(s){appendRow_(TABLES.slots,s);});
@@ -1763,13 +1949,13 @@ function demoSeed(){
   req('Blamonte',[nextGold[1],future.filter(function(c){return c[0]>nextGold[1][0];})[0]],'Attendance, then the video and guided notes in the class folder.');
   req('S. Patel',[nextMaroon[0]],'Attendance, then the practice set posted in the class folder. Calculators are in the cart.');
   req('A. Haddad',[nextGold[1]],'Attendance, then the review packet. Answer key is with the department office.');
-  // A few sign-ups, by people the schedule says are actually free
-  var take=function(owner,idx,k,kind){as(owner); var S=getAppData().requests; var slot=S[idx], c=slot&&slot.candidates[k]; if(!c) return; DEMO_USER=c.email; signUp(slot.id,kind);};
-  take('Luckett',0,0,'First half'); take('Luckett',1,0,'Full'); take('Richter',0,0,'Full'); take('Richter',1,1,'Backup'); take('S. Patel',0,0,'Full');
-  as('Cerullo'); adminPostAnnouncement({level:'Urgent',until:nextGold[1][0],email:false,
-    message:'Heads up: '+niceDate_(nextGold[1][0])+' is a heavy sub day in Science, and several periods still need coverage. If you have a free period, please check Periods Needing a Sub.'});
-  as(DEMO_OFFICE.name); adminPostAnnouncement({level:'Normal',dept:'All',until:future[9][0],email:false,
-    message:'Reminder: enter planned absences in the tracker at least two school days ahead so departments have time to find coverage.'});
+  // A few offers to cover, by people the schedule says are actually free. Some are picked already;
+  // others wait for the teacher who asked to pick (Luckett's first period has two offers to choose from).
+  var offer=function(owner,idx,kind,note){as(owner); var slot=getAppData().requests[idx], c=slot&&slot.candidates[0]; if(!c) return null;
+    DEMO_USER=c.email; volunteer(slot.id,kind,note||''); return {owner:owner,slot:slot.id,email:c.email};};
+  var pickIt=function(o){if(!o) return; as(o.owner); pickCover(o.slot,o.email);};
+  offer('Luckett',0,'First half','I have a meeting second half.'); offer('Luckett',0,'Full','I taught this unit last year.');
+  pickIt(offer('Luckett',1,'Full')); pickIt(offer('Richter',0,'Full')); offer('Richter',1,'Full','Happy to help.'); pickIt(offer('S. Patel',0,'Full'));
   // Seeding queued some held emails; start the demo with a clean outbox
   readTable_(TABLES.outbox).forEach(function(o){setCells_(TABLES.outbox,o._row,{status:'Sent'});});
   DEMO_MAIL.length=0; SETTINGS_=null; DEMO_USER=demoEmail('Luckett');
@@ -1779,7 +1965,7 @@ var google={script:{}};
 Object.defineProperty(google.script,'run',{get:function(){
   var ok=function(){}, fail=function(){};
   var r={withSuccessHandler:function(f){ok=f;return r;},withFailureHandler:function(f){fail=f;return r;}};
-  ['getAppData','createRequest','signUp','cancelSignup','cancelSlot','assignBackup','adminAssign','nudge','adminPayroll','adminEmailPayroll','adminMonth','adminCandidates','adminPostAnnouncement','adminRemoveAnnouncement'].forEach(function(n){
+  ['getAppData','getClaimData','createRequest','volunteer','pickCover','freeForRequest','cancelSignup','cancelSlot','adminAssign','nudge','adminPayroll','adminEmailPayroll','adminMonth','adminCandidates','coverChoices','recordCover'].forEach(function(n){
     r[n]=function(){var a=arguments; setTimeout(function(){
       try{ SETTINGS_=null; var out=window[n].apply(null,a); ok(JSON.parse(JSON.stringify(out))); }catch(e){ fail(e); }
       if(window.demoAfterCall) demoAfterCall();
@@ -1792,9 +1978,10 @@ Object.defineProperty(google.script,'run',{get:function(){
 <script>
 
 let MONTH='', MDATA=null, MDAY='', MSORT='teacher';
+let FIX=null; // Calendar: changing who covered a past period {id, split, full, first, second, people, saving}
 let CD=null; // email-button page: just the one period, until the whole app has loaded behind it
 let D=null, TAB='home', REPORT=null, REPORT_MONTH='', OPENVIEW='list', DAYFILTER='', VIEWDEPT='All', CLAIM=null;
-let ANN={message:'',level:'Normal',until:'',email:false,dept:'All'};
+let VNOTE={}, FREE={}, PICK=null; // notes typed when offering; who's free (request form); a Pick link from an email
 const newDay=()=>({date:'',day:'',sel:{}});
 let RQ={forEmail:'',days:[newDay()],notes:'',notify:true};
 
@@ -1876,30 +2063,39 @@ function refreshQuietly(){
 }
 function eachSignup(D,fn){
   (D.open||[]).forEach(s=>s.mine.forEach(fn));
-  (D.requests||[]).forEach(s=>s.signups.forEach(fn));
-  if(D.admin) D.admin.needs.concat(D.admin.covered).forEach(s=>s.signups.forEach(fn));
+  (D.requests||[]).forEach(s=>s.signups.concat(s.volunteers||[]).forEach(fn));
+  if(D.admin) D.admin.needs.concat(D.admin.covered).forEach(s=>s.signups.concat(s.volunteers||[]).forEach(fn));
 }
+// The period wherever it shows for the person picking (their absences, the Admin tab)
+function slotsFor(D,slotId){return (D.requests||[]).concat(D.admin?D.admin.needs:[]).filter(x=>x.id===slotId);}
 function fillWith(f,kind){
-  if(kind==='Backup'){f.backups=(f.backups||0)+1;return;}
   if(kind==='Full') f.full=true; if(kind==='First half') f.first=true; if(kind==='Second half') f.second=true;
   f.filled=f.full||(f.first&&f.second);
 }
 function remaining(f){return f.first?'Second half':f.second?'First half':'Full';}
-function markSignup(D,slotId,kind){
+function markOffer(D,slotId,kind,note){
   const s=D.open.find(x=>x.id===slotId); if(!s) return;
-  s.mine=[{id:'',kind,assigned:false,saving:'add'}]; fillWith(s.fill,kind);
+  s.mine=[{id:'',kind,assigned:false,offer:true,note:note||'',saving:'add'}]; s.fill.offers=(s.fill.offers||0)+1;
+}
+// Name and offered half of someone being picked
+function pickInfo(D,slotId,email){
+  let who=null;
+  slotsFor(D,slotId).forEach(s=>{ who=who||(s.volunteers||[]).find(v=>v.email===email)||(s.candidates||[]).find(c=>c.email===email); });
+  return who||(CANDS[slotId]||[]).find(c=>c.email===email)||{name:'them',email};
 }
 function markRemove(D,signupId){ eachSignup(D,g=>{ if(g.id===signupId) g.saving='remove'; }); }
-function markAssign(D,slotId,email){
-  const s=D.admin&&D.admin.needs.find(x=>x.id===slotId); if(!s) return;
-  const c=(CANDS[slotId]||[]).find(x=>x.email===email)||{name:email};
-  const kind=remaining(s.fill);
-  s.signups.push({id:'',kind,name:c.name,email,assigned:true,saving:'add'}); fillWith(s.fill,kind);
+function markPick(D,slotId,email){
+  const c=pickInfo(D,slotId,email);
+  slotsFor(D,slotId).forEach(s=>{
+    const kind=c.kind&&c.kind!=='Full'?c.kind:remaining(s.fill);
+    s.signups.push({id:'',kind,name:c.name,email,assigned:false,saving:'add'}); fillWith(s.fill,kind);
+    s.volunteers=(s.volunteers||[]).filter(v=>v.email!==email);
+  });
   delete OPENC[slotId];
 }
 
 function fillClass(f){return f.filled?'done':(f.first||f.second)?'half':'';}
-function fillLabel(f){return f.filled?'Covered':(f.first||f.second)?'Half covered':'Needs coverage';}
+function fillLabel(f){return f.filled?'Covered':(f.first||f.second)?'Half covered':f.offers?(f.offers===1?'1 offer':f.offers+' offers'):'Needs coverage';}
 function where(cls,room){if(!room)return esc(cls||'Class'); return /\d/.test(room)?esc(cls||'Class')+' in room '+esc(room):esc((cls?cls+' ':'')+room);}
 function slotHead(s){
   return `<div class="when">${fmtDate(s.date)}<span class="day ${s.day.toLowerCase()}">${s.day}</span>Period ${s.period}</div>
@@ -1927,24 +2123,33 @@ function warns(load,you){
 }
 function notesHtml(s){return s.notes?`<div class="notes">${linkify(s.notes)}</div>`:'';}
 
-// Candidate list (requester view, or admin view with Assign buttons)
-function candList(s,assign){
+// People who are free (the requester's own absence, or the chair's Assign list), each with a Pick button
+function candList(s,pick){
   const home=s.candidates.filter(c=>!c.otherDept), away=s.candidates.filter(c=>c.otherDept);
   const same=home.filter(c=>c.same), other=home.filter(c=>!c.same);
   const ul=list=>`<ul class="people">${list.map(c=>`<li><div class="person"><span><b>${esc(c.name)}</b>${c.subject?', '+esc(c.subject):''}</span>
       <span class="tag ${c.tag==='Sub period'?'sub':''}">${esc(c.tag)}</span></div>
       <div class="meta">${c.otherDept&&c.dept!==c.subject?esc(c.dept||'Other department')+', ':''}${plural(c.covers,'cover')} so far${c.lunch?', their lunch':''}</div>${strip(c.load)}${warns(c.load)}${lunchHtml(c.lunch,false)}
-      ${assign?`<div class="actions">${btn('Assign '+esc(c.name),'assign',s.id,c.email,'small')}</div>`:''}</li>`).join('')}</ul>`;
+      ${pick?`<div class="actions">${btn('Pick '+esc(c.name),'pick',s.id,c.email,'small')}</div>`:''}</li>`).join('')}</ul>`;
   return (same.length?`<div class="meta">Same subject</div>${ul(same)}`:'')+
     (other.length?`<div class="meta" style="margin-top:8px">${same.length?'Rest of the department':'Free colleagues'}</div>${ul(other)}`:'')+
     (away.length?`<details style="margin-top:8px"><summary>Other departments (${away.length} free)</summary>${ul(away)}</details>`:'');
 }
-function signupList(s,admin){
-  const covers=s.signups.filter(g=>g.kind!=='Backup'), backups=s.signups.filter(g=>g.kind==='Backup');
-  let h='';
-  if(covers.length) h+=`<ul class="people">${covers.map(g=>`<li class="person ${g.saving?'is-saving':''}"><span><b>${esc(g.name)}</b>: ${esc(g.kind.toLowerCase())}${g.assigned?' (assigned)':''}</span>${g.saving?savingTag(g):admin?btn('Remove','unsign',g.id,'','small danger'):''}</li>`).join('')}</ul>`;
-  if(backups.length) h+=`<div class="meta" style="margin-top:10px">Backups</div><ul class="people">${backups.map(g=>`<li class="person ${g.saving?'is-saving':''}"><span><b>${esc(g.name)}</b>${g.subject?', '+esc(g.subject):''}</span>${g.saving?savingTag(g):s.fill.filled?'':btn('Use this backup','backup',g.id,'','small')}</li>`).join('')}</ul>`;
-  return h;
+function people(n){return n===1?'1 person':n+' people';}
+// People who offered to cover, full-period offers first, each with a Pick button
+function offerList(s){
+  const v=s.volunteers||[];
+  if(!v.length||s.fill.filled) return '';
+  return `<div class="meta" style="margin-top:10px"><b>${people(v.length)} offered to cover.</b> Pick who covers${v.length>1?' (full period listed first)':''}:</div>
+    <ul class="people">${v.map(o=>`<li class="${o.saving?'is-saving':''}"><div class="person"><span><b>${esc(o.name)}</b>${o.subject?', '+esc(o.subject):''}${o.kind!=='Full'?` <span class="tag">${esc(o.kind.toLowerCase())} only</span>`:''}</span>
+      ${o.saving?savingTag(o):btn('Pick '+esc(o.name),'pick',s.id,o.email,'small primary')}</div>
+      ${o.note?`<div class="notes">“${esc(o.note)}”</div>`:''}
+      <div class="meta">${o.otherDept?esc(o.dept||'Other department')+', ':''}${plural(o.covers,'cover')} so far</div>${warns(o.load)}${lunchHtml(o.lunch,false)}</li>`).join('')}</ul>`;
+}
+// Who's covering. removable: the requester or chair can take someone off.
+function signupList(s,removable){
+  if(!s.signups.length) return '';
+  return `<ul class="people">${s.signups.map(g=>`<li class="person ${g.saving?'is-saving':''}"><span><b>${esc(g.name)}</b>: ${esc(g.kind.toLowerCase())}${g.assigned?' (assigned)':''}</span>${g.saving?savingTag(g):removable?btn('Remove','unsign',g.id,'','small danger'):''}</li>`).join('')}</ul>`;
 }
 
 /* ---------- Views ---------- */
@@ -1953,7 +2158,7 @@ function renderNav(){
   const tabs=[['home','Home',D.requests.filter(s=>!s.fill.filled).length],['open','Periods Needing a Sub',D.open.filter(s=>!s.mine.length).length],['request','Request Sub Coverage',0]];
   if(D.admin) tabs.push(['month','Calendar',0],['admin','Admin',D.admin.needs.length]);
   document.getElementById('nav').innerHTML=tabs.map(([k,l,n])=>
-    `<button data-a="tab" data-id="${k}" aria-current="${TAB===k&&!CLAIM}">${l}${n?`<span class="badge">${n}</span>`:''}</button>`).join('');
+    `<button data-a="tab" data-id="${k}" aria-current="${TAB===k&&!CLAIM&&!PICK}">${l}${n?`<span class="badge">${n}</span>`:''}</button>`).join('');
 }
 
 function viewCalendar(){
@@ -1978,32 +2183,40 @@ function viewCalendar(){
 function viewOpen(){
   let h=`<h2>Periods needing a sub</h2><div class="seg" style="margin-bottom:14px">${[['list','List'],['calendar','By day']].map(([k,l])=>`<button data-a="openview" data-id="${k}" aria-pressed="${OPENVIEW===k}">${l}</button>`).join('')}</div>`;
   if(OPENVIEW==='calendar') return h+viewCalendar();
-  const mine=D.open.filter(s=>s.mine.length);
+  const covering=D.open.filter(s=>s.mine.some(m=>!m.offer)), offered=D.open.filter(s=>s.mine.length&&s.mine.every(m=>m.offer));
   let avail=D.open.filter(s=>!s.mine.length);
   if(DAYFILTER){ avail=avail.filter(s=>s.date===DAYFILTER);
     h+=`<div class="filterbar"><span>Showing <b>${fmtDate(DAYFILTER)}</b> only</span>${btn('Show all days','clearfilter','','','small')}</div>`; }
-  if(mine.length){
-    h+=`<h2>You’re covering</h2>`+mine.map(s=>{
-      const m=s.mine[0];
+  if(covering.length){
+    h+=`<h2>You’re covering</h2>`+covering.map(s=>{
+      const m=s.mine.find(x=>!x.offer);
       return `<div class="slot done ${m.saving?'is-saving':''}">${slotHead(s)}<div class="meta">For ${esc(s.requester)}. You’re down for: <b>${esc(m.kind.toLowerCase())}</b>${m.assigned?' (assigned)':''}</div>
-        ${notesHtml(s)}<div class="actions">${m.saving?savingTag(m):btn(m.kind==='Backup'?'Drop backup':'I can’t cover this','unsign',m.id,'','danger')}</div></div>`;
+        ${notesHtml(s)}<div class="actions">${m.saving?savingTag(m):btn('I can’t cover this','unsign',m.id,'','danger')}</div></div>`;
     }).join('');
   }
-  h+=`<h2>${mine.length?'You could also cover':'Periods you can cover'}</h2>`;
+  if(offered.length){
+    h+=`<h2>You offered</h2><p class="hint">The teacher who asked picks who covers. You’ll get an email if it’s you.</p>`+offered.map(s=>{
+      const m=s.mine[0];
+      return `<div class="slot ${m.saving?'is-saving':''}">${slotHead(s)}<div class="meta">For ${esc(s.requester)}. You offered: <b>${m.kind==='Full'?'the full period':esc(m.kind.toLowerCase())}</b>. Waiting for ${esc(s.requester)} to pick.</div>
+        ${m.note?`<div class="notes">Your note: “${esc(m.note)}”</div>`:''}<div class="actions">${m.saving?savingTag(m):btn('Take back my offer','unsign',m.id,'','small danger')}</div></div>`;
+    }).join('');
+  }
+  h+=`<h2>${covering.length||offered.length?'You could also cover':'Periods you can cover'}</h2>`;
   if(!avail.length) return h+`<div class="empty">${DAYFILTER?'Nothing left that you can cover that day.':'Nobody needs coverage during your free periods right now.'}</div>`;
+  h+=`<p class="hint">Offer to cover, and add a note if you like. The teacher who asked picks who covers; full-period offers come first.</p>`;
   return h+avail.map(s=>{
     const f=s.fill, a=s.avail, b=[];
     if(!f.filled){
-      if(!f.first&&!f.second) b.push(btn('Cover full period','signup',s.id,'Full','primary'));
-      if(!f.first) b.push(btn('First half','signup',s.id,'First half'));
-      if(!f.second) b.push(btn('Second half','signup',s.id,'Second half'));
+      if(!f.first&&!f.second) b.push(btn('I can cover the full period','volunteer',s.id,'Full','primary'));
+      if(!f.first) b.push(btn('First half only','volunteer',s.id,'First half'));
+      if(!f.second) b.push(btn('Second half only','volunteer',s.id,'Second half'));
     }
-    b.push(btn('Be a backup','signup',s.id,'Backup','quiet'));
     return `<div class="slot ${fillClass(f)}"><span class="status">${fillLabel(f)}</span>${slotHead(s)}
-      <div class="meta">For ${esc(s.requester)}${s.requesterSubject?' ('+esc(s.requesterSubject)+')':''}${f.backups?', '+plural(f.backups,'backup'):''}</div>
+      <div class="meta">For ${esc(s.requester)}${s.requesterSubject?' ('+esc(s.requesterSubject)+')':''}${f.offers?', '+people(f.offers)+' offered so far':''}</div>
       <div class="tags"><span class="tag ${a.tag==='Sub period'?'sub':''}">${esc(a.tag)}</span>${s.sameSubject?'<span class="tag same">Your subject</span>':''}${a.lunch?'<span class="tag">Your lunch</span>':''}</div>
       ${warns(a.load,true)}${lunchHtml(a.lunch,true)}${notesHtml(s)}
       <details class="myday"><summary>Show my day</summary>${legend()}${strip(a.load)}</details>
+      <input type="text" class="vnote" maxlength="200" placeholder="Note for ${esc(s.requester)} (optional)" value="${esc(VNOTE[s.id]||'')}" data-f="vnote" data-id="${esc(s.id)}" aria-label="Note for ${esc(s.requester)} (optional)">
       <div class="actions">${b.join('')}</div></div>`;
   }).join('');
 }
@@ -2013,9 +2226,25 @@ function classesFor(){
   return D.myClasses;
 }
 function dayOf(d){const c=D.calendar[d.date]; return c&&c!=='No school'?c:d.day;}
+// Who's free each period of a day (for "Already arranged?"), loaded from Google once per date
+function freeKey(d){return d.date+'|'+dayOf(d)+'|'+RQ.forEmail;}
+function loadFree(d){
+  const k=freeKey(d); if(FREE[k]) return;
+  FREE[k]='loading';
+  quietCall('freeForRequest',d.date,dayOf(d),RQ.forEmail).then(r=>{FREE[k]=r.periods||{}; if(TAB==='request') render();}).catch(()=>{FREE[k]={};});
+}
+function coverPicker(d,key,sel,p){
+  const fr=FREE[freeKey(d)], list=fr&&fr!=='loading'?(fr[p]||[]):null;
+  const opt=c=>`<option value="${esc(c.email)}" ${sel.cover===c.email?'selected':''}>${esc(c.name)}${c.subject?' ('+esc(c.subject)+')':''}${c.lunch?', their lunch':''}</option>`;
+  const home=list?list.filter(c=>!c.otherDept):[], away=list?list.filter(c=>c.otherDept):[];
+  return `<label class="small-label" for="pc${key}">Already arranged with someone?</label>
+    <select id="pc${key}" data-f="pcover" data-id="${key}" ${list?'':'disabled'}>
+      <option value="">${list?(list.length?'No, find a sub':'No one in your department is free this period'):'Loading who’s free…'}</option>
+      ${home.map(opt).join('')}${away.length?`<optgroup label="Other departments">${away.map(opt).join('')}</optgroup>`:''}</select>`;
+}
 
 function viewRequest(){
-  let h=`<h2>Request sub coverage</h2><p class="hint">Everyone free during the periods you pick gets an email, and the request shows up under Periods Needing a Sub.</p>`;
+  let h=`<h2>Request sub coverage</h2><p class="hint">Colleagues who are free can offer to cover, and you pick who covers. If you’ve already arranged someone, choose them below. Requests for today or the next school day are emailed to free colleagues right away.</p>`;
   if(D.admin){
     const others=D.admin.teachers.filter(t=>t.email!==D.me.email);
     const opt=t=>`<option value="${esc(t.email)}" ${RQ.forEmail===t.email?'selected':''}>${esc(t.name)}</option>`;
@@ -2035,74 +2264,65 @@ function viewRequest(){
     if(day&&cal!=='No school'){
       const rows=classes[day].filter(c=>c.kind==='busy');
       if(!rows.length) h+=`<div class="empty">No classes on a ${day} day.</div>`;
+      if(rows.some(c=>d.sel[c.period])&&d.date) loadFree(d);
       h+=rows.map(c=>{
         const sel=d.sel[c.period], key=i+':'+c.period;
         return `<div class="prow ${sel?'on':''}"><button class="ptoggle" data-a="toggleP" data-id="${key}" aria-pressed="${!!sel}">
             <span><b>Period ${c.period}</b>: ${where(c.code,c.room)}</span><span class="check">${sel?'✓':''}</span></button>
           ${sel?`<div class="pdetail"><div class="seg">${['Teaching','Supervision'].map(t=>`<button data-a="type" data-id="${key}" data-arg="${t}" aria-pressed="${sel.type===t}">${t}</button>`).join('')}</div>
-            <input type="text" placeholder="Notes for this period (optional)" value="${esc(sel.notes)}" data-f="pnote" data-id="${key}"></div>`:''}</div>`;
+            ${d.date?coverPicker(d,key,sel,c.period):''}
+            ${sel.noteOpen||sel.notes?`<input type="text" placeholder="Notes just for this period" value="${esc(sel.notes)}" data-f="pnote" data-id="${key}">`
+              :`<div>${btn('Add a note just for this period','pnoteopen',key,'','small quiet')}</div>`}</div>`:''}</div>`;
       }).join('');
     }
     h+=`</div>`;
   });
   h+=`<div class="actions" style="margin:0 0 18px">${btn('Add another day','addday','','','quiet')}</div>
-    <div class="field"><label for="rqnotes">Plans and notes for all periods</label>
+    <div class="field"><label for="rqnotes">Plans and notes</label>
       <textarea id="rqnotes" placeholder="What students are doing, any safety notes, and a link to their materials" data-f="notes">${esc(RQ.notes)}</textarea></div>
-    <div class="field"><label class="inline"><input type="checkbox" data-f="notify" ${RQ.notify?'checked':''}>Email everyone who’s free</label></div>
     <div class="actions">${btn('Send request','submit','','','primary')}</div>`;
   return h;
 }
 
-function viewMine(){
-  if(!D.requests.length) return `<h2>My absences</h2><div class="empty">You haven’t submitted any upcoming absences.<div class="actions" style="justify-content:center">${btn('Request sub coverage','tab','request','','primary')}</div></div>`; // (kept for reference; absences now live on Home)
-  return `<h2>My absences</h2><p class="hint">Coverage requests you’ve already submitted, and who’s covering each period.</p>`+legend()+D.requests.map(s=>{
-    const f=s.fill, backups=s.signups.filter(g=>g.kind==='Backup');
-    return `<div class="slot ${fillClass(f)}"><span class="status">${fillLabel(f)}</span>${slotHead(s)}${signupList(s,false)}
-      ${!f.filled&&s.candidates.length?`<details><summary>${s.candidates.length} free colleague${s.candidates.length>1?'s':''}</summary>${candList(s,false)}</details>`:''}
-      ${!f.filled&&!s.candidates.length&&!backups.length?`<div class="warn">No one in the department is free this period. Your chair or sub coordinator can help.</div>`:''}
-      <div class="actions">${!f.filled&&s.candidates.length?btn('Email free colleagues','nudge',s.id):''}${btn('Cancel request','cancelslot',s.id,'','danger')}</div></div>`;
-  }).join('');
-}
-
-function annHtml(a,admin){
-  return `<div class="ann ${a.level==='Urgent'?'urgent':''}"><div class="lvl">${a.level==='Urgent'?'All hands on deck':'Announcement'}${D.me.master?` · ${a.dept==='All'?'Whole school':esc(a.dept)+' only'}`:''}</div>
-    <div class="msg">${linkify(a.message)}</div><div class="meta">${esc(a.by)}${a.until?', showing through '+fmtDate(a.until):''}</div>
-    ${admin&&a.canRemove?`<div class="actions">${btn('Remove','annremove',a.id,'','small danger')}</div>`:''}</div>`;
-}
-
-// One of your own absences: a short summary, with everything else under "Manage"
+// One of your own absences: who's covering, who offered (with Pick), and more under "Find someone else"
 function absenceCard(s){
-  const f=s.fill, covers=s.signups.filter(g=>g.kind!=='Backup'), backups=s.signups.filter(g=>g.kind==='Backup');
+  const f=s.fill, offers=s.volunteers||[];
+  const more=!f.filled&&s.candidates.length;
   return `<div class="slot ${fillClass(f)}"><span class="status">${fillLabel(f)}</span>${slotHead(s)}
-    ${covers.length?`<div class="meta">Covered by ${covers.map(g=>esc(g.name)+(g.kind!=='Full'?' ('+esc(g.kind.toLowerCase())+')':'')).join(', ')}</div>`:''}
-    <details class="manage"><summary>Manage</summary>
-      ${backups.length?`<div class="meta" style="margin-top:6px">Backups</div><ul class="people">${backups.map(g=>`<li class="person"><span><b>${esc(g.name)}</b></span>${f.filled?'':btn('Use this backup','backup',g.id,'','small')}</li>`).join('')}</ul>`:''}
-      ${!f.filled&&s.candidates.length?`<details><summary>${s.candidates.length} free colleague${s.candidates.length>1?'s':''}</summary>${legend()}${candList(s,false)}</details>`:''}
-      ${!f.filled&&!s.candidates.length&&!backups.length?`<div class="warn">No one in the department is free this period. Your chair can help.</div>`:''}
-      <div class="actions">${!f.filled&&s.candidates.length?btn('Email free colleagues','nudge',s.id):''}${btn('Cancel request','cancelslot',s.id,'','danger')}</div>
+    ${s.signups.length?`<div class="meta">Covered by ${s.signups.map(g=>esc(g.name)+(g.kind!=='Full'?' ('+esc(g.kind.toLowerCase())+')':'')+(g.saving?' '+savingTag(g):'')).join(', ')}</div>`:''}
+    ${offerList(s)}
+    ${!f.filled&&!offers.length&&!s.candidates.length?`<div class="warn">No one in the department is free this period. Your chair can help.</div>`:''}
+    ${!f.filled&&!offers.length&&s.candidates.length?`<p class="meta">No offers yet. ${people(s.candidates.length)} in your department ${s.candidates.length===1?'is':'are'} free.</p>`:''}
+    <details class="manage"><summary>${more?(offers.length?'Pick someone else':'Pick someone yourself'):'Manage'}</summary>
+      ${s.signups.length?signupList(s,true):''}
+      ${more?`<p class="hint" style="margin-top:6px">Everyone free in your department, whether or not they’ve offered.</p>${legend()}${candList(s,true)}`:''}
+      <div class="actions">${more&&!s.nudged?btn('Email free colleagues','nudge',s.id):''}${btn('Cancel request','cancelslot',s.id,'','danger')}</div>
+      ${s.nudged?'<p class="meta">Free colleagues have been emailed about this period.</p>':''}
     </details></div>`;
 }
 
 function viewHome(){
   let h='';
-  if(D.announcements.length) h+=D.announcements.map(a=>annHtml(a,false)).join('');
   const openN=D.open.filter(s=>!s.mine.length).length;
   h+=`<div class="bigbtns">
     <button class="big" data-a="tab" data-id="request"><b>I need a sub</b><span>${D.me.noSchedule?'Request coverage for a teacher':'Request coverage for an absence'}</span></button>
     ${D.me.noSchedule?`<button class="big" data-a="gocal"><b>See open periods</b><span>Every period that still needs a sub</span></button>`
       :`<button class="big" data-a="tab" data-id="open"><b>I can cover a period</b><span>${openN?plural(openN,'open period')+' you could take':'Nothing open in your free periods right now'}</span></button>`}
   </div>`;
-  const covering=D.open.filter(s=>s.mine.length);
-  if(covering.length) h+=`<h2>You’re covering</h2><ul class="outlist">${covering.map(s=>{const m=s.mine[0];
-    return `<li class="${m.saving?'is-saving':''}"><span><b>${fmtDate(s.date)}, period ${s.period}</b>${m.kind!=='Full'?' ('+esc(m.kind.toLowerCase())+')':''}<span class="meta" style="display:block;margin:0">${where(s.cls,s.room)}, for ${esc(s.requester)}</span>${s.notes?`<span class="notes" style="display:block;margin-top:2px">${linkify(s.notes)}</span>`:''}</span>
-      ${m.saving?savingTag(m):btn(m.kind==='Backup'?'Drop backup':'I can’t make it','unsign',m.id,'','small danger')}</li>`;}).join('')}</ul>`;
   if(D.requests.length) h+=`<h2>Your absences</h2>`+D.requests.map(absenceCard).join('');
+  const covering=D.open.filter(s=>s.mine.some(m=>!m.offer)), offered=D.open.filter(s=>s.mine.length&&s.mine.every(m=>m.offer));
+  if(covering.length) h+=`<h2>You’re covering</h2><ul class="outlist">${covering.map(s=>{const m=s.mine.find(x=>!x.offer);
+    return `<li class="${m.saving?'is-saving':''}"><span><b>${fmtDate(s.date)}, period ${s.period}</b>${m.kind!=='Full'?' ('+esc(m.kind.toLowerCase())+')':''}<span class="meta" style="display:block;margin:0">${where(s.cls,s.room)}, for ${esc(s.requester)}</span>${s.notes?`<span class="notes" style="display:block;margin-top:2px">${linkify(s.notes)}</span>`:''}</span>
+      ${m.saving?savingTag(m):btn('I can’t make it','unsign',m.id,'','small danger')}</li>`;}).join('')}</ul>`;
+  if(offered.length) h+=`<h2>You offered</h2><ul class="outlist">${offered.map(s=>{const m=s.mine[0];
+    return `<li class="${m.saving?'is-saving':''}"><span><b>${fmtDate(s.date)}, period ${s.period}</b>${m.kind!=='Full'?' ('+esc(m.kind.toLowerCase())+')':''}<span class="meta" style="display:block;margin:0">For ${esc(s.requester)}, waiting for them to pick</span></span>
+      ${m.saving?savingTag(m):btn('Take back','unsign',m.id,'','small danger')}</li>`;}).join('')}</ul>`;
   const O=D.out;
   h+=`<h2>${O.isToday?'Out today':'Out '+fmtDate(O.date)}</h2>`;
   h+=O.people.length?`<ul class="outlist">${O.people.slice().sort((a,b)=>(a.dept||'').localeCompare(b.dept||'')||a.name.localeCompare(b.name)).map(p=>`<li><span><b>${esc(p.name)}</b>${D.me.master&&p.dept?', '+esc(p.dept):p.subject?', '+esc(p.subject):''}<span class="meta" style="display:block;margin:0">Period${p.periods.length>1?'s':''} ${p.periods.join(', ')}</span></span>
       <span class="${p.covered?'ok':'needs'}">${p.covered?'Covered':'Needs a sub'}</span></li>`).join('')}</ul>`
     :`<div class="empty">No one has a planned absence${O.isToday?' today':' that day'}.</div>`;
-  return h+`<h2 style="margin-top:34px">Thanks board</h2>`+thanksHtml();
+  return h+`<details class="thanks"><summary>Thanks board</summary>${thanksHtml()}</details>`;
 }
 
 function thanksHtml(){
@@ -2119,28 +2339,18 @@ function thanksHtml(){
 
 function viewAdmin(){
   const A=D.admin;
-  if(!ANN.until){const t=new Date(D.today+'T12:00:00'); t.setDate(t.getDate()+3); ANN.until=t.toISOString().slice(0,10);}
   let h='';
   if(D.me.master) h+=`<div class="field"><label for="vdept">Department</label><select id="vdept" data-f="vdept"><option value="All">All departments</option>${A.depts.map(x=>`<option ${VIEWDEPT===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div>`;
-  h+=`<h2>Announcements</h2><p class="hint">These show at the top of ${D.me.master?'Home for the people you choose':'your department’s Home screen'} until the “show until” date.</p>`;
-  h+=D.announcements.filter(a=>a.dept==='All'||inView(a.dept)).map(a=>annHtml(a,true)).join('');
-  h+=`<div class="dayblock"><div class="field"><label for="annmsg">New announcement</label>
-      <textarea id="annmsg" data-f="annmsg" placeholder="For example: Thursday is a heavy sub day, and several periods still need coverage. Please check Periods Needing a Sub.">${esc(ANN.message)}</textarea></div>
-    <div class="field"><label>Type</label><div class="seg">${[['Normal','Announcement'],['Urgent','All hands on deck']].map(([k,l])=>`<button data-a="annlevel" data-id="${k}" aria-pressed="${ANN.level===k}">${l}</button>`).join('')}</div></div>
-    ${D.me.master?`<div class="field"><label for="anndept">Show to</label><select id="anndept" data-f="anndept"><option value="All">Whole school</option>${D.admin.depts.map(x=>`<option ${ANN.dept===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div>`:''}
-    <div class="field"><label for="annuntil">Show until</label><input id="annuntil" type="date" min="${D.today}" value="${esc(ANN.until)}" data-f="annuntil"></div>
-    <div class="field"><label class="inline"><input type="checkbox" data-f="annemail" ${ANN.email?'checked':''}>Also email the whole department</label></div>
-    <div class="actions">${btn('Post announcement','annpost','','','primary')}</div></div>`;
   h+=`<h2>Needs coverage</h2>`;
   const needs=A.needs.filter(s=>inView(s.dept)), covered=A.covered.filter(s=>inView(s.dept));
   h+=needs.length?legend()+needs.map(s=>{
     const f=s.fill;
     return `<div class="slot ${fillClass(f)}"><span class="status">${fillLabel(f)}</span>${slotHead(s)}
-      <div class="meta">For ${esc(s.requester)}${s.requesterSubject?' ('+esc(s.requesterSubject)+')':''}</div>${deptTag(s.dept)}${signupList(s,true)}
+      <div class="meta">For ${esc(s.requester)}${s.requesterSubject?' ('+esc(s.requesterSubject)+')':''}</div>${deptTag(s.dept)}${signupList(s,true)}${offerList(s)}
       ${(s.freeHere+s.freeOther)?(OPENC[s.id]?(CANDS[s.id]?`<div class="meta" style="margin-top:8px">${btn('Hide','candclose',s.id,'','small')}</div>${candList(Object.assign({},s,{candidates:CANDS[s.id]}),true)}`:`<p class="hint" style="margin-top:8px">Loading who’s free…</p>`)
         :`<div class="actions">${btn('Assign someone ('+s.freeHere+' free in the department'+(s.freeOther?', '+s.freeOther+' in others':'')+')','candopen',s.id,'','small')}</div>`)
-        :`<div class="warn">No one is free this period.</div>`}
-      <div class="actions">${(s.freeHere+s.freeOther)?btn('Email free colleagues','nudge',s.id):''}${btn('Cancel request','cancelslot',s.id,'','danger')}</div></div>`;
+        :(s.volunteers&&s.volunteers.length?'':`<div class="warn">No one is free this period.</div>`)}
+      <div class="actions">${(s.freeHere+s.freeOther)&&!s.nudged?btn('Email free colleagues','nudge',s.id):''}${btn('Cancel request','cancelslot',s.id,'','danger')}</div></div>`;
   }).join(''):`<div class="empty">Every upcoming period is covered.</div>`;
   h+=`<h2>Covered</h2>`+(covered.length?covered.map(s=>`<div class="slot done">${slotHead(s)}<div class="meta">For ${esc(s.requester)}</div>${signupList(s,true)}</div>`).join(''):`<div class="empty">No upcoming covered periods.</div>`);
   if(!REPORT_MONTH) REPORT_MONTH=D.today.slice(0,7);
@@ -2155,7 +2365,7 @@ function viewAdmin(){
       ${det.map(x=>`<tr><td>${fmtDate(x.date)}</td><td>${x.period}</td><td>${esc(x.coverer)}</td><td>${esc(x.forName)}${x.forDept&&x.forDept!==x.dept?' ('+esc(x.forDept)+')':''}</td><td>${esc(x.kind)}</td><td>${esc(x.type)}</td><td>${x.assigned}</td></tr>`).join('')}</tbody></table></div></details>`
       :`<div class="empty" style="margin-top:12px">No covers in ${esc(REPORT.month)}.</div>`;
   }
-  h+=`<h2>Full tally${D.since?' since '+fmtDate(D.since):''}</h2><p class="hint">Only admins see this table. Half periods count as 0.5.</p>
+  h+=`<h2>Full tally${D.since?' since '+fmtDate(D.since):''}</h2><p class="hint">Only admins see this table. Half periods count as 0.5. “Assigned” means a chair or the office picked them.</p>
     <div class="scroll"><table><thead><tr><th>Name</th>${D.me.master?'<th>Department</th>':''}<th class="n">Teaching</th><th class="n">Supervision</th><th class="n">Assigned</th><th class="n">Tough</th><th class="n">Super</th></tr></thead><tbody>
     ${A.tally.filter(r=>inView(r.dept)).map(r=>`<tr class="${r.email===D.me.email?'me':''}"><td>${esc(r.name)}</td>${D.me.master?`<td>${esc(r.dept||'')}</td>`:''}<td class="n">${r.teaching}</td><td class="n">${r.supervision}</td><td class="n">${r.assigned}</td><td class="n">${r.tough}</td><td class="n">${r.superTough}</td></tr>`).join('')}</tbody></table></div>`;
   return h;
@@ -2165,14 +2375,14 @@ function viewAdmin(){
 const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
 function shiftMonth(m,n){const [y,mo]=m.split('-').map(Number), d=new Date(y,mo-1+n,1); return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2);}
 function coverText(s,past){
-  const g=s.signups.filter(x=>x.kind!=='Backup'), bk=s.signups.filter(x=>x.kind==='Backup');
+  const g=s.signups;
   const nm=x=>esc(x.name)+(x.assigned?' (assigned)':'')+(D.me.master&&x.dept&&x.dept!==s.dept?' ('+esc(x.dept)+')':'');
   const full=g.find(x=>x.kind==='Full'), a=g.find(x=>x.kind==='First half'), b=g.find(x=>x.kind==='Second half');
   let t;
   if(full) t=`<span class="ok">Covered</span> by ${nm(full)}`;
   else if(a||b) t=`<span class="${a&&b?'ok':'needs'}">${a&&b?'Split':'Half covered'}</span>: 1st half ${a?nm(a):'<b>open</b>'}, 2nd half ${b?nm(b):'<b>open</b>'}`;
   else t=`<span class="needs">${past?'Not covered in the tracker':'Needs a sub'}</span>`;
-  return t+(bk.length&&!s.fill.filled?` <span class="bk">· backup: ${bk.map(nm).join(', ')}</span>`:'');
+  return t+(!s.fill.filled&&s.fill.offers?` <span class="bk">· ${s.fill.offers===1?'1 offer':s.fill.offers+' offers'} waiting</span>`:'');
 }
 function monthDay(date){
   const d=MDATA.days[date]; const slots=d?d.slots.filter(s=>inView(s.dept)):[];
@@ -2227,37 +2437,75 @@ function dayDetail(m){
       const open=t.slots.filter(s=>!s.fill.filled).length;
       return `<div class="dgroup"><div class="gh"><b>${esc(t.name)}${t.subject?` <span class="meta">(${esc(t.subject)})</span>`:''}</b>${deptTag(t.dept)}
         <span class="${open?'needs':'ok'}">${open?open+' open':'All covered'}</span></div>
-        ${t.slots.map(s=>`<div class="drow"><span class="pn">P${s.period}</span><span>${where(s.cls,s.room)}, ${esc(s.type.toLowerCase())}</span><span class="cov">${coverText(s,past)}</span></div>`).join('')}</div>`;
+        ${t.slots.map(s=>`<div class="drow"><span class="pn">P${s.period}</span><span>${where(s.cls,s.room)}, ${esc(s.type.toLowerCase())}</span><span class="cov">${coverText(s,past)}${fixBtn(s,m.date)}</span>${fixEditor(s)}</div>`).join('')}</div>`;
     }).join('');
   } else {
     const ps=m.day==='Maroon'?[1,2,3,4,5]:m.day==='Gold'?[6,7,8,9,10]:m.slots.map(s=>s.period).filter((p,i,a)=>a.indexOf(p)===i);
     h+=ps.map(p=>{
       const list=m.slots.filter(s=>s.period===p).sort((a,b)=>a.requester.localeCompare(b.requester)), open=list.filter(s=>!s.fill.filled).length;
       return `<div class="dgroup"><div class="gh"><b>Period ${p}</b>${list.length?`<span class="${open?'needs':'ok'}">${list.length===1?'1 class':list.length+' classes'}${open?', '+open+' open':', all covered'}</span>`:''}</div>
-        ${list.length?list.map(s=>`<div class="drow wide"><span class="pn">${esc(s.cls||'')}</span><span>${s.room?(/\d/.test(s.room)?'Room '+esc(s.room):esc(s.room))+', ':''}${esc(s.type.toLowerCase())}, for ${esc(s.requester)}${D.me.master&&VIEWDEPT==='All'&&s.dept?' ('+esc(s.dept)+')':''}</span><span class="cov">${coverText(s,past)}</span></div>`).join('')
+        ${list.length?list.map(s=>`<div class="drow wide"><span class="pn">${esc(s.cls||'')}</span><span>${s.room?(/\d/.test(s.room)?'Room '+esc(s.room):esc(s.room))+', ':''}${esc(s.type.toLowerCase())}, for ${esc(s.requester)}${D.me.master&&VIEWDEPT==='All'&&s.dept?' ('+esc(s.dept)+')':''}</span><span class="cov">${coverText(s,past)}${fixBtn(s,m.date)}</span>${fixEditor(s)}</div>`).join('')
           :`<div class="dnone">Nothing to cover.</div>`}</div>`;
     }).join('');
   }
   return h+`</section>`;
 }
 
-// Opened from a button in an email: confirm before signing up (email scanners sometimes "click" links)
+// Change who covered: for days that have happened (or today). Chairs and the office only see the Calendar.
+function fixBtn(s,date){
+  if(date>MDATA.today||(FIX&&FIX.id===s.id)) return '';
+  return btn(s.signups.length?'Change who covered':'Add who covered','fix',s.id,'','small quiet fixbtn');
+}
+function fixEditor(s){
+  if(!FIX||FIX.id!==s.id) return '';
+  const f=FIX;
+  if(!f.people) return `<div class="fixbox"><p class="hint" style="margin:0">Loading who could have covered…</p></div>`;
+  const free=f.people.filter(p=>p.free), rest=f.people.filter(p=>!p.free);
+  const nm=p=>esc(p.name)+(p.subject?' ('+esc(p.subject)+')':'')+(p.otherDept&&p.dept?', '+esc(p.dept):'');
+  const pick=(part,label)=>{
+    const o=p=>`<option value="${esc(p.email)}" ${f[part]===p.email?'selected':''}>${nm(p)}</option>`;
+    return `<label class="small-label" for="fx-${part}">${label}</label><select id="fx-${part}" data-f="fixwho" data-id="${part}">
+      <option value="">Nobody covered it</option>
+      ${free.length?`<optgroup label="Free that period">${free.map(o).join('')}</optgroup>`:''}
+      ${rest.length?`<optgroup label="Everyone else (had a class or was out)">${rest.map(o).join('')}</optgroup>`:''}</select>`;
+  };
+  return `<div class="fixbox"><b>Who actually covered ${esc(s.cls||'this class')}, period ${s.period}?</b>
+    <div class="seg">${[['one','One person'],['split','Split into halves']].map(([k,l])=>`<button data-a="fixsplit" data-id="${k}" aria-pressed="${(k==='split')===!!f.split}">${l}</button>`).join('')}</div>
+    ${f.split?pick('first','First half')+pick('second','Second half'):pick('full','Full period')}
+    <p class="hint" style="margin:0">Nobody is emailed. Payroll and the thanks board will count whoever you choose. The old entry stays in the sheet, marked “Changed”.</p>
+    <div class="actions">${f.saving?savingTag({saving:'add'}):btn('Save','fixsave',s.id,'','primary')+btn('Cancel','fixcancel','','','quiet')}</div></div>`;
+}
+
+// Opened from a button in an email: confirm before offering (email scanners sometimes "click" links)
 function viewClaim(){
   const c=CLAIM, s=D?D.open.find(x=>x.id===c.slot):(CD&&CD.slot&&CD.slot.id===c.slot?CD.slot:null);
-  let h=`<h2>Sign up to cover</h2>`;
-  if(!s) return h+`<div class="empty">This period isn’t available anymore. It may already be covered, or your schedule shows you aren’t free then.<div class="actions" style="justify-content:center">${btn('See periods needing a sub','claimdone','open','','primary')}</div></div>`;
-  if(s.mine.length) return h+`<div class="empty">You’re already signed up for this one (${esc(s.mine[0].kind.toLowerCase())}).<div class="actions" style="justify-content:center">${btn('Go to Home','claimdone','home','','primary')}</div></div>`;
+  let h=`<h2>Offer to cover</h2>`;
+  if(!s) return h+`<div class="empty">This period isn’t open anymore. It may already be covered, or your schedule shows you aren’t free then.<div class="actions" style="justify-content:center">${btn('See periods needing a sub','claimdone','open','','primary')}</div></div>`;
+  if(s.mine.length) return h+`<div class="empty">${s.mine[0].offer?'You’ve already offered to cover this one. '+esc(s.requester)+' will pick who covers.':'You’re covering this one ('+esc(s.mine[0].kind.toLowerCase())+').'}<div class="actions" style="justify-content:center">${btn('Go to Home','claimdone','home','','primary')}</div></div>`;
   if(c.saving) return h+`<div class="slot is-saving">${slotHead(s)}<div class="meta">For ${esc(s.requester)}</div><div class="actions">${savingTag({saving:'add'})}</div></div>`;
   const f=s.fill, k=c.kind;
-  const taken=(k!=='Backup'&&f.filled)||(k==='Full'&&(f.first||f.second))||(k==='First half'&&f.first)||(k==='Second half'&&f.second);
+  const taken=f.filled||(k==='Full'&&(f.first||f.second))||(k==='First half'&&f.first)||(k==='Second half'&&f.second);
   const opts=[];
-  if(!f.filled){ if(!f.first&&!f.second) opts.push(btn('Cover full period','claimgo',s.id,'Full','primary'));
-    if(!f.first) opts.push(btn('First half','claimgo',s.id,'First half')); if(!f.second) opts.push(btn('Second half','claimgo',s.id,'Second half')); }
-  opts.push(btn('Be a backup','claimgo',s.id,'Backup','quiet'));
-  return h+`<div class="slot">${slotHead(s)}<div class="meta">For ${esc(s.requester)}</div>${notesHtml(s)}${warns(s.avail.load,true)}${lunchHtml(s.avail.lunch,true)}
-    ${taken?`<div class="warn">Someone just took that. Here’s what’s still open:</div><div class="actions">${opts.join('')}${btn('Not now','claimdone','home')}</div>`
-      :`<p style="margin:14px 0 0"><b>You’re signing up for ${k==='Full'?'the full period':k==='Backup'?'backup':'the '+esc(k.toLowerCase())}.</b></p>
-        <div class="actions">${btn('Confirm','claimgo',s.id,k,'primary')}${btn('Not now','claimdone','home')}</div>`}</div>`;
+  if(!f.filled){ if(!f.first&&!f.second) opts.push(btn('I can cover the full period','claimgo',s.id,'Full','primary'));
+    if(!f.first) opts.push(btn('First half only','claimgo',s.id,'First half')); if(!f.second) opts.push(btn('Second half only','claimgo',s.id,'Second half')); }
+  const note=`<input type="text" class="vnote" maxlength="200" placeholder="Note for ${esc(s.requester)} (optional)" value="${esc(VNOTE[s.id]||'')}" data-f="vnote" data-id="${esc(s.id)}" aria-label="Note for ${esc(s.requester)} (optional)">`;
+  return h+`<div class="slot">${slotHead(s)}<div class="meta">For ${esc(s.requester)}${f.offers?', '+people(f.offers)+' offered so far':''}</div>${notesHtml(s)}${warns(s.avail.load,true)}${lunchHtml(s.avail.lunch,true)}
+    ${taken?`<div class="warn">Part of this period was just covered. Here’s what’s still open:</div>${note}<div class="actions">${opts.join('')}${btn('Not now','claimdone','home')}</div>`
+      :`<p style="margin:14px 0 0"><b>You’re offering to cover ${k==='Full'?'the full period':'the '+esc(k.toLowerCase())}.</b> ${esc(s.requester)} picks who covers and you’ll get an email if it’s you.</p>
+        ${note}<div class="actions">${btn('Send my offer','claimgo',s.id,k,'primary')}${btn('Not now','claimdone','home')}</div>`}</div>`;
+}
+
+// Opened from a "Pick" button in an email: confirm before picking
+function viewPick(){
+  let v=null, s=null;
+  (D.requests||[]).concat(D.admin?D.admin.needs:[]).forEach(x=>{ const o=(x.volunteers||[]).find(y=>y.id===PICK); if(o&&!v){v=o;s=x;} });
+  let h=`<h2>Pick who covers</h2>`;
+  if(!v) return h+`<div class="empty">This offer can’t be picked anymore. The period may already be covered, or that person is no longer free then.<div class="actions" style="justify-content:center">${btn('Go to Home','pickdone','home','','primary')}</div></div>`;
+  return h+`<div class="slot">${slotHead(s)}<div class="meta">For ${esc(s.requester)}</div>
+    <p style="margin:12px 0 4px"><b>Pick ${esc(v.name)}</b>${v.subject?' ('+esc(v.subject)+')':''} to cover ${v.kind==='Full'?'the full period':'the '+esc(v.kind.toLowerCase())}?</p>
+    ${v.note?`<div class="notes">“${esc(v.note)}”</div>`:''}${warns(v.load)}${lunchHtml(v.lunch,false)}
+    ${s.volunteers.length>1?`<p class="meta">${people(s.volunteers.length-1)} else offered too. You can compare them on Home.</p>`:''}
+    <div class="actions">${btn('Pick '+esc(v.name),'pickgo',s.id,v.email,'primary')}${btn('See everyone who offered','pickdone','home')}</div></div>`;
 }
 
 function render(){
@@ -2274,7 +2522,7 @@ function render(){
   if((TAB==='admin'||TAB==='month')&&!D.admin) TAB='home';
   document.getElementById('who').textContent=D.me.name+(D.me.dept?', '+D.me.dept:'')+(D.me.master?' (master)':D.me.admin?' (admin)':'');
   renderNav();
-  document.getElementById('view').innerHTML=CLAIM?viewClaim():({home:viewHome,open:viewOpen,request:viewRequest,month:viewMonth,admin:viewAdmin}[TAB]||viewHome)();
+  document.getElementById('view').innerHTML=CLAIM?viewClaim():PICK?viewPick():({home:viewHome,open:viewOpen,request:viewRequest,month:viewMonth,admin:viewAdmin}[TAB]||viewHome)();
 }
 let LOADED_AT=0, BGLOAD=null;
 function showLoadError(msg){
@@ -2285,12 +2533,13 @@ function load(){
     .catch(e=>{ if(!D) showLoadError(friendly(e)); });
 }
 // The page normally arrives with its data inside (one trip to Google instead of two).
-// Email buttons open the app with ?claim=<id>&kind=<kind>.
+// Email buttons open the app with ?claim=<id>&kind=<kind> (offer to cover) or ?pick=<offer id>.
 function start(){
   let boot=null;
   try{ const el=document.getElementById('boot'); boot=el&&el.textContent.trim()&&!/^<\?/.test(el.textContent.trim())?JSON.parse(el.textContent):null; }catch(e){ boot=null; }
   if(boot){
     if(boot.claim) CLAIM=boot.claim;
+    if(boot.pick) PICK=boot.pick;
     if(boot.claimData){
       if(boot.claimData.error){ D=boot.claimData; render(); return; }
       // Email button: show the confirm screen now, load the rest of the app behind it
@@ -2319,24 +2568,51 @@ document.addEventListener('click',e=>{
     call.quiet=true; call('adminCandidates',id).then(c=>{CANDS[id]=c;render();}).catch(e=>{delete OPENC[id];render();toast(friendly(e),true);}).finally(()=>{call.quiet=false;});return;}
   if(a==='candclose'){delete OPENC[id];render();return;}
   if(a==='retryload'){document.getElementById('view').innerHTML='<p class="hint">Loading…</p>';load();return;}
-  if(a==='tab'){TAB=id;DAYFILTER='';CLAIM=null;if(id==='month')MDATA=null;render();window.scrollTo(0,0);}
-  else if(a==='mshift'){MONTH=shiftMonth(MONTH,Number(id));MDATA=null;MDAY='';render();}
-  else if(a==='mday'){MDAY=MDAY===id?'':id;render();const v=document.getElementById('dayview');if(v&&MDAY)v.scrollIntoView({behavior:'smooth',block:'start'});}
+  if(a==='tab'){TAB=id;DAYFILTER='';CLAIM=null;PICK=null;if(id==='month')MDATA=null;render();window.scrollTo(0,0);}
+  else if(a==='mshift'){MONTH=shiftMonth(MONTH,Number(id));MDATA=null;MDAY='';FIX=null;render();}
+  else if(a==='mday'){MDAY=MDAY===id?'':id;FIX=null;render();const v=document.getElementById('dayview');if(v&&MDAY)v.scrollIntoView({behavior:'smooth',block:'start'});}
   else if(a==='msort'){MSORT=id;render();}
+  else if(a==='fix'){
+    let s=null; Object.keys(MDATA.days).forEach(d=>MDATA.days[d].slots.forEach(x=>{if(x.id===id)s=x;}));
+    if(!s) return;
+    const g=k=>(s.signups.find(x=>x.kind===k)||{}).email||'';
+    FIX={id,full:g('Full'),first:g('First half'),second:g('Second half'),people:null};
+    FIX.split=!FIX.full&&!!(FIX.first||FIX.second);
+    render();
+    quietCall('coverChoices',id).then(r=>{if(FIX&&FIX.id===id){FIX.people=r.people;render();}})
+      .catch(e=>{FIX=null;render();toast(friendly(e),true);});
+  }
+  else if(a==='fixsplit'){if(FIX){FIX.split=id==='split'; if(FIX.split&&FIX.full&&!FIX.first&&!FIX.second){FIX.first=FIX.full;} if(!FIX.split&&!FIX.full&&FIX.first===FIX.second) FIX.full=FIX.first; render();}}
+  else if(a==='fixcancel'){FIX=null;render();}
+  else if(a==='fixsave'){
+    if(!FIX||FIX.saving) return;
+    const f=FIX, parts=f.split?{'First half':f.first||'','Second half':f.second||''}:{'Full':f.full||''};
+    f.saving=true; SAVING++; render();
+    quietCall('recordCover',f.id,parts).then(r=>{
+      SAVING--; FIX=null; MDATA=r.month; if(r.data&&r.data.me){D=r.data; LOADED_AT=Date.now(); CANDS={}; OPENC={};}
+      render(); toast('Saved. Payroll and the thanks board now count who really covered.');
+    },e=>{ SAVING--; if(FIX===f){f.saving=false;} render(); toast(friendly(e),true); });
+  }
   else if(a==='claimgo'){
     CLAIM.saving=arg; SAVING++; GEN++; render();
-    quietCall('signUp',id,arg).then(d=>{SAVING--;CLAIM=null;TAB='home';set(d);window.scrollTo(0,0);toast(arg==='Backup'?'You’re a backup for this period. Thanks!':'You’re signed up. Thanks!');},
+    quietCall('volunteer',id,arg,VNOTE[id]||'').then(d=>{SAVING--;CLAIM=null;delete VNOTE[id];TAB='home';set(d);window.scrollTo(0,0);toast('Thanks! Your offer was sent. You’ll get an email if you’re picked.');},
       e=>{SAVING--; if(CLAIM) CLAIM.saving=null; render(); toast(friendly(e),true);
         // Show what's still open now (someone may have just taken it)
         if(D) refreshQuietly(); else if(CLAIM) quietCall('getClaimData',CLAIM.slot).then(c=>{CD=c;render();}).catch(()=>{});});
   }
   else if(a==='claimdone'){CLAIM=null;TAB=id||'home';window.scrollTo(0,0);
     if(D) render(); else { document.getElementById('view').innerHTML='<p class="hint">Loading…</p>'; (BGLOAD||Promise.resolve()).then(()=>{ if(D) render(); else load(); }); }}
-  else if(a==='signup'){save('signUp',[id,arg],D=>markSignup(D,id,arg),arg==='Backup'?'You’re a backup for this period.':'Signed up. Thanks!');}
-  else if(a==='unsign'){if(confirm('Remove this sign-up? The people involved will get an email.'))save('cancelSignup',[id],D=>markRemove(D,id),'Sign-up removed.');}
-  else if(a==='cancelslot'){if(confirm('Cancel this request? Anyone signed up will get an email.'))call('cancelSlot',id).then(d=>{set(d);toast('Request cancelled.');});}
-  else if(a==='backup'){call('assignBackup',id).then(d=>{set(d);toast('Backup moved to covering. They’ve been emailed.');});}
-  else if(a==='assign'){if(confirm('Assign this person? They’ll get an email.'))save('adminAssign',[id,arg],D=>markAssign(D,id,arg),'Assigned. They’ve been emailed.');}
+  else if(a==='volunteer'){const s=D.open.find(x=>x.id===id), note=VNOTE[id]||'';
+    save('volunteer',[id,arg,note],D=>markOffer(D,id,arg,note),'Thanks! '+(s?s.requester:'They')+' will see your offer and pick who covers.').then(r=>{if(r) delete VNOTE[id];});}
+  else if(a==='unsign'){let offer=false; (D.open||[]).forEach(s=>s.mine.forEach(m=>{if(m.id===id&&m.offer) offer=true;}));
+    if(confirm(offer?'Take back your offer?':'Remove this sign-up? The people involved will get an email.'))save('cancelSignup',[id],D=>markRemove(D,id),offer?'Offer taken back.':'Sign-up removed.');}
+  else if(a==='pick'){const c=pickInfo(D,id,arg);
+    if(confirm('Pick '+c.name+' to cover? They’ll get an email.'))save('pickCover',[id,arg],D=>markPick(D,id,arg),c.name+' is covering. They’ve been emailed.');}
+  else if(a==='pickgo'){const c=pickInfo(D,id,arg); PICK=null; TAB='home';
+    save('pickCover',[id,arg],D=>markPick(D,id,arg),c.name+' is covering. They’ve been emailed.'); window.scrollTo(0,0);}
+  else if(a==='pickdone'){PICK=null;TAB=id||'home';render();window.scrollTo(0,0);}
+  else if(a==='pnoteopen'){const [i,p]=splitKey(id); RQ.days[i].sel[p].noteOpen=true; render();}
+  else if(a==='cancelslot'){if(confirm('Cancel this request? Anyone covering or offering will get an email.'))call('cancelSlot',id).then(d=>{set(d);toast('Request cancelled.');});}
   else if(a==='nudge'){call('nudge',id).then(r=>{set(r.data);toast('Emailed '+plural(r.sent,'free colleague')+'.');});}
   else if(a==='payroll'){call('adminPayroll',REPORT_MONTH).then(r=>{REPORT=r;render();});}
   else if(a==='payrollmail'){call('adminEmailPayroll',REPORT.month,VIEWDEPT).then(()=>toast('Report emailed to you.'));}
@@ -2344,26 +2620,23 @@ document.addEventListener('click',e=>{
   else if(a==='dayfilter'){DAYFILTER=id;OPENVIEW='list';render();window.scrollTo(0,0);}
   else if(a==='clearfilter'){DAYFILTER='';render();}
   else if(a==='gocal'){TAB='open';OPENVIEW='calendar';DAYFILTER='';CLAIM=null;render();window.scrollTo(0,0);}
-  else if(a==='annlevel'){ANN.level=id;render();}
-  else if(a==='annpost'){
-    if(!ANN.message.trim()) return toast('Write a message first.',true);
-    call('adminPostAnnouncement',ANN).then(d=>{ANN={message:'',level:'Normal',until:'',email:false,dept:'All'};set(d);toast('Announcement posted.');}).catch(()=>{});
-  }
-  else if(a==='annremove'){if(confirm('Remove this announcement?'))call('adminRemoveAnnouncement',id).then(d=>{set(d);toast('Announcement removed.');});}
   else if(a==='addday'){RQ.days.push(newDay());render();}
   else if(a==='rmday'){RQ.days.splice(Number(id),1);render();}
   else if(a==='day'){const d=RQ.days[Number(id)]; d.day=arg; d.sel={}; render();}
   else if(a==='toggleP'){const [i,p]=splitKey(id), sel=RQ.days[i].sel; if(sel[p]) delete sel[p]; else sel[p]={type:'Teaching',notes:''}; render();}
   else if(a==='type'){const [i,p]=splitKey(id); RQ.days[i].sel[p].type=arg; render();}
   else if(a==='submit'){
-    const days=RQ.days.map(d=>({date:d.date,day:dayOf(d),slots:Object.keys(d.sel).map(p=>({period:Number(p),type:d.sel[p].type,notes:d.sel[p].notes}))})).filter(d=>d.slots.length);
+    const days=RQ.days.map(d=>({date:d.date,day:dayOf(d),slots:Object.keys(d.sel).map(p=>({period:Number(p),type:d.sel[p].type,notes:d.sel[p].notes,cover:d.sel[p].cover||''}))})).filter(d=>d.slots.length);
+    const total=days.reduce((n,d)=>n+d.slots.length,0);
     if(!days.length) return toast('Pick at least one period.',true);
     if(days.some(d=>!d.date)) return toast('Every day needs a date.',true);
-    call('createRequest',{forEmail:RQ.forEmail,notes:RQ.notes,notify:RQ.notify,days}).then(r=>{
+    call('createRequest',{forEmail:RQ.forEmail,notes:RQ.notes,notify:true,days}).then(r=>{
       const forOther=!!RQ.forEmail;
       RQ={forEmail:'',days:[newDay()],notes:'',notify:true,sel:{}};
       D=r.data;TAB=forOther?'admin':'home';render();window.scrollTo(0,0);
-      toast('Request sent.'+(r.sent?' Emailed '+plural(r.sent,'free colleague')+' now.':'')+(r.queued?' '+(r.queued===1?'1 more person':r.queued+' more people')+' will see it in tomorrow’s email.':''));
+      const open=total-(r.arranged||0);
+      toast('Request sent.'+(r.arranged?' '+(r.arranged===1?'Your arranged sub has':'Your arranged subs have')+' been emailed.':'')+
+        (open?(r.sent?' Emailed '+plural(r.sent,'free colleague')+' now.':' Free colleagues can offer to cover in the app; you’ll pick who covers.'):''));
     }).catch(()=>{});
   }
 });
@@ -2372,19 +2645,16 @@ document.addEventListener('input',e=>{
   if(f==='notes') RQ.notes=e.target.value;
   else if(f==='pnote'){const [i,p]=splitKey(ds.id); if(RQ.days[i].sel[p]) RQ.days[i].sel[p].notes=e.target.value;}
   else if(f==='month') REPORT_MONTH=e.target.value;
-  else if(f==='annmsg') ANN.message=e.target.value;
-  else if(f==='annuntil') ANN.until=e.target.value;
+  else if(f==='vnote') VNOTE[ds.id]=e.target.value;
 });
 document.addEventListener('change',e=>{
   const f=(e.target.dataset||{}).f;
   if(f==='vdept'){VIEWDEPT=e.target.value;render();}
-  else if(f==='anndept'){ANN.dept=e.target.value;}
 });
 document.addEventListener('change',e=>{
   const ds=e.target.dataset||{}, f=ds.f; if(!f) return;
-  if(f==='notify') RQ.notify=e.target.checked;
-  else if(f==='annemail') ANN.email=e.target.checked;
-  else if(f==='annuntil') ANN.until=e.target.value;
+  if(f==='fixwho'){ if(FIX) FIX[ds.id]=e.target.value; return; }
+  if(f==='pcover'){const [i,p]=splitKey(ds.id); if(RQ.days[i].sel[p]) RQ.days[i].sel[p].cover=e.target.value;}
   else if(f==='for'){RQ.forEmail=e.target.value; RQ.days.forEach(d=>{d.sel={};}); render();}
   else if(f==='date'){const d=RQ.days[Number(ds.id)]; d.date=e.target.value; const c=D.calendar[d.date];
     if(c&&c!=='No school'&&d.day!==c){d.day=c;d.sel={};} render();}
@@ -2396,7 +2666,7 @@ demoSeed();
 /* ===== Demo controls ===== */
 window.confirm=function(){return true;};
 function demoAfterCall(){document.getElementById('mailn').textContent=DEMO_MAIL.length;}
-function demoClear(){REPORT=null;DAYFILTER='';CLAIM=CLAIM||null;RQ={forEmail:'',days:[newDay()],notes:'',notify:true};ANN={message:'',level:'Normal',until:'',email:false};}
+function demoClear(){REPORT=null;DAYFILTER='';CLAIM=CLAIM||null;RQ={forEmail:'',days:[newDay()],notes:'',notify:true};VNOTE={};FREE={};PICK=null;}
 (function(){
   var sel=document.getElementById('as');
   var fillSel=function(){
@@ -2423,7 +2693,9 @@ function demoClear(){REPORT=null;DAYFILTER='';CLAIM=CLAIM||null;RQ={forEmail:'',
     if(e.target===panel){panel.classList.remove('open');return;}
     var a=e.target.closest('a'); if(!a) return;
     e.preventDefault();
-    var href=a.getAttribute('href')||'', m=href.match(/claim=([^&]+)&kind=([^&]+)/), box=a.closest('.mail');
+    var href=a.getAttribute('href')||'', m=href.match(/claim=([^&]+)&kind=([^&]+)/), pk=href.match(/pick=([^&]+)/), box=a.closest('.mail');
+    if(pk&&box){ // "Pick" button in the requester's email: act as them, then show the pick confirm screen
+      DEMO_USER=box.getAttribute('data-to'); sel.value=DEMO_USER; demoClear(); PICK=decodeURIComponent(pk[1]); panel.classList.remove('open'); load(); return; }
     if(!m||!box){panel.classList.remove('open');return;}
     // Act as the person the email was sent to, then show the confirm screen
     DEMO_USER=box.getAttribute('data-to'); sel.value=DEMO_USER;
