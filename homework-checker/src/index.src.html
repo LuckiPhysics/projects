@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Homework Checker</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="HEIC2ANY"></script>
+<style>
+:root{
+  --bg:#f6f5f3; --panel:#fff; --ink:#1f1f22; --muted:#6b6b73; --line:#e3e1dd;
+  --maroon:#7a1f2b; --gold:#c9a227; --ok:#2e7d4f; --okbg:#e8f4ec; --bad:#b3261e; --badbg:#fbeaea;
+  --edit:#8a5a00; --editbg:#fff4d6; --tile:300px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:var(--panel);border-bottom:3px solid var(--maroon);padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;position:sticky;top:0;z-index:10}
+header h1{font-size:18px;margin:0;color:var(--maroon)}
+header h1 span{color:var(--gold)}
+.ctl{display:flex;align-items:center;gap:6px}
+label{color:var(--muted);font-size:13px}
+select,input[type=text],input[type=number]{font:inherit;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:#fff}
+input[type=number]{width:64px}
+button{font:inherit;padding:6px 11px;border:1px solid var(--line);border-radius:6px;background:#fff;cursor:pointer}
+button:hover{border-color:var(--maroon)}
+button.primary{background:var(--maroon);color:#fff;border-color:var(--maroon)}
+button.primary:hover{background:#5e1620}
+main{padding:16px;max-width:2200px;margin:0 auto}
+#drop{border:2px dashed #c8c4bd;border-radius:12px;padding:36px 16px;text-align:center;background:var(--panel);color:var(--muted);cursor:pointer}
+#drop.over{border-color:var(--maroon);background:#fbf6f6}
+#drop strong{color:var(--ink);font-size:16px}
+.summary{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
+.chip{padding:4px 10px;border-radius:999px;font-weight:600;font-size:13px}
+.chip.ok{background:var(--okbg);color:var(--ok)} .chip.bad{background:var(--badbg);color:var(--bad)}
+.chip.edit{background:var(--editbg);color:var(--edit)} .chip.unm{background:#eee;color:#444}
+.filters button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--tile),1fr));gap:14px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
+.tile.missing{border-color:#e7b3b0;background:#fffafa}
+.tile.edited{box-shadow:0 0 0 2px var(--gold) inset}
+.th{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;gap:8px;border-bottom:1px solid var(--line)}
+.th .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st{font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.st.ok{background:var(--okbg);color:var(--ok)} .st.bad{background:var(--badbg);color:var(--bad)} .st.edit{background:var(--editbg);color:var(--edit)}
+.prev{position:relative;aspect-ratio:8.5/11;background:#f0eeea;cursor:zoom-in;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.prev img,.prev canvas{max-width:100%;max-height:100%;object-fit:contain;display:block}
+.prev .ph{color:var(--muted);padding:12px;text-align:center;font-size:13px}
+.missing .prev{cursor:default}
+.badge{position:absolute;top:6px;right:6px;background:rgba(0,0,0,.72);color:#fff;font-size:12px;padding:2px 7px;border-radius:999px}
+.strip{display:flex;gap:4px;padding:4px;background:#f0eeea;overflow-x:auto}
+.strip .mini{flex:0 0 54px;height:70px;background:#fff;border:2px solid transparent;border-radius:4px;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:pointer;font-size:10px;color:var(--muted)}
+.strip .mini.cur{border-color:var(--maroon)}
+.strip .mini img,.strip .mini canvas{max-width:100%;max-height:100%}
+.sc{display:flex;align-items:center;gap:6px;padding:8px 10px;border-top:1px solid var(--line)}
+.sc input{width:62px}
+.sc button{padding:4px 8px;font-size:13px}
+.sc .sp{flex:1}
+section.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:16px 0}
+section.panel h2{font-size:15px;margin:0 0 10px}
+.unm-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.unm-thumbs{display:flex;gap:6px}
+.unm-thumb{width:72px;height:94px;background:#f0eeea;border:1px solid var(--line);border-radius:4px;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:zoom-in}
+.unm-thumb img,.unm-thumb canvas{max-width:100%;max-height:100%}
+.unm-thumb .ph{font-size:10px;padding:2px}
+.unm-info{min-width:200px;flex:1}
+.unm-row code{background:#f3f1ee;padding:2px 6px;border-radius:4px}
+#out{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start}
+#outList{font:13px/1.5 ui-monospace,Consolas,monospace;border:1px solid var(--line);border-radius:6px;padding:6px 10px;max-height:320px;overflow:auto;min-width:260px;margin:0}
+.hint{color:var(--muted);font-size:13px;margin:6px 0 0}
+.hidden{display:none!important}
+dialog{border:none;border-radius:12px;padding:18px;width:min(560px,94vw);box-shadow:0 20px 60px rgba(0,0,0,.3)}
+dialog::backdrop{background:rgba(0,0,0,.4)}
+dialog textarea{width:100%;height:280px;font:13px/1.4 ui-monospace,Consolas,monospace;padding:8px;border:1px solid var(--line);border-radius:6px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+#lb{position:fixed;inset:0;background:rgba(20,20,22,.94);z-index:50;display:flex;flex-direction:column}
+#lbTop{display:flex;align-items:center;gap:10px;padding:10px 16px;color:#fff;flex-wrap:wrap}
+#lbTop .nm{font-size:18px;font-weight:600;margin-right:auto}
+#lbTop button{background:#333;color:#fff;border-color:#555}
+#lbTop input{width:70px}
+#lbBody{flex:1;overflow:auto;padding:10px 16px 40px;display:flex;flex-direction:column;align-items:center;gap:14px}
+#lbBody img,#lbBody canvas{max-width:min(1100px,100%);height:auto;background:#fff;box-shadow:0 4px 20px rgba(0,0,0,.5)}
+#lbBody .fname{color:#bbb;font-size:13px;align-self:center}
+footer{text-align:center;color:var(--muted);font-size:12px;padding:24px 16px 32px;border-top:1px solid var(--line);margin-top:24px}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:8px;z-index:60;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.show{opacity:1}
+.bmlink{display:inline-block;margin:6px 0;padding:8px 16px;border-radius:8px;background:var(--maroon);color:#fff;font-weight:600;text-decoration:none;cursor:grab}
+footer a{color:var(--maroon)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Homework <span>Checker</span></h1>
+  <div class="ctl"><label for="period">Class</label><select id="period"></select><button id="editRoster">Rosters…</button></div>
+  <div class="ctl"><label for="maxPts">Turned in =</label><input type="number" id="maxPts" value="10" step="any"></div>
+  <div class="ctl"><label for="missVal">Missing =</label><input type="text" id="missVal" value="0" style="width:56px"></div>
+  <div class="ctl"><label for="size">Preview size</label><input type="range" id="size" min="200" max="600" value="300"></div>
+  <div class="ctl"><button id="newZip">Load another zip</button><button id="bmOpen" title="Open homework straight from OnCampus">OnCampus bookmark…</button></div>
+</header>
+
+<main>
+  <div id="drop">
+    <strong>Drop the OnCampus “Download all files” zip here</strong><br>or click to choose it.
+    <div class="hint">Everything stays on this computer. Files are opened in your browser and are never uploaded.</div>
+    <input type="file" id="zipInput" accept=".zip" class="hidden">
+  </div>
+
+  <div id="work" class="hidden">
+    <div class="summary">
+      <strong id="asgName"></strong>
+      <span class="chip ok" id="cOk"></span>
+      <span class="chip bad" id="cMiss"></span>
+      <span class="chip edit" id="cEdit"></span>
+      <span class="chip unm" id="cUnm"></span>
+      <span style="flex:1"></span>
+      <span class="filters">
+        <button data-f="all" class="on">All</button>
+        <button data-f="in">Turned in</button>
+        <button data-f="missing">Missing</button>
+        <button data-f="edited">Edited</button>
+      </span>
+    </div>
+
+    <section class="panel hidden" id="unmPanel">
+      <h2>Files that didn’t match a name on the roster</h2>
+      <div id="unmList"></div>
+      <p class="hint">Pick the student for each one. The page remembers the OnCampus number, so it will match automatically next time.</p>
+    </section>
+
+    <div class="grid" id="grid"></div>
+
+    <section class="panel">
+      <h2>Scores (roster order)</h2>
+      <div id="out">
+        <pre id="outList"></pre>
+        <div>
+          <div class="row"><button class="primary" id="sendAhk">Send to gradebook ▸</button></div>
+          <div class="row"><button id="copyScores">Copy scores column</button> <button id="copyBoth">Copy names + scores (for Sheets)</button></div>
+          <p class="hint" style="max-width:460px"><b>Send to gradebook</b> works when the AutoHotkey script (PasteScoresF3.ahk) is running: it pops up, you click the first student’s score box in OnCampus, and it types every score. The other buttons just copy, for pasting into Sheets or using F3.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer>Created by M. Lucki - Science Department. Built by Claude. AMDG<br><span id="ver"></span></footer>
+
+<dialog id="bmDlg">
+  <h2 style="margin-top:0;font-size:17px">Open homework straight from OnCampus</h2>
+  <p>Drag this button up to your bookmarks bar:</p>
+  <p style="text-align:center"><a class="bmlink" id="bmLink" href="BOOKMARKLET_HREF" onclick="toast('Drag it to your bookmarks bar instead of clicking it');return false">Check Homework</a></p>
+  <p class="hint">Can't see the bookmarks bar? Press Ctrl+Shift+B.</p>
+  <ol style="padding-left:20px">
+    <li>In OnCampus, open the assignment (the page with <b>More ▸ Download all files</b>).</li>
+    <li>Click <b>Check Homework</b> on your bookmarks bar.</li>
+    <li>A Homework Checker tab opens with everyone's work. Nothing goes to your Downloads folder.</li>
+  </ol>
+  <p class="hint">The bookmark opens the online copy of this page (luckiphysics.github.io). It still runs only in your browser: the files go straight from the OnCampus tab to this one and are never uploaded.
+  Rosters are saved separately for each copy, so the first time, use <b>Rosters… ▸ Export backup</b> on your usual copy and <b>Import backup</b> on the online one.</p>
+  <div class="row"><span style="flex:1"></span><button id="bmClose">Close</button></div>
+</dialog>
+
+<dialog id="rosterDlg">
+  <h2 style="margin-top:0;font-size:17px">Class rosters</h2>
+  <div class="row">
+    <label for="rSel">Class</label><select id="rSel"></select>
+    <input type="text" id="rName" placeholder="Class name, e.g. Period 6" style="flex:1">
+  </div>
+  <div class="row">
+    <button id="rFromZip">Build from an assignment zip…</button>
+    <input type="file" id="rZip" accept=".zip" class="hidden">
+    <span class="hint" style="margin:0">Use an assignment everyone turned in.</span>
+  </div>
+  <textarea id="rText" placeholder="One student per line, in the same order as your OnCampus gradebook.&#10;Doe, Jane&#10;Smith, Robert (Bobby)&#10;…"></textarea>
+  <p class="hint">Or paste names: “Last, First” or “First Last” both work. You can paste a column straight from a spreadsheet. Rosters are saved in this browser only.</p>
+  <div class="row">
+    <button class="primary" id="rSave">Save</button>
+    <button id="rDelete">Delete class</button>
+    <span style="flex:1"></span>
+    <button id="rClose">Close</button>
+  </div>
+  <div class="row" style="border-top:1px solid var(--line);padding-top:10px;margin-top:12px">
+    <strong style="font-size:14px">Backup</strong>
+    <button id="bExport">Export backup…</button>
+    <button id="bImport">Import backup…</button>
+    <input type="file" id="bFile" accept=".json,application/json" class="hidden">
+  </div>
+  <p class="hint" id="bInfo"></p>
+</dialog>
+
+<div id="lb" class="hidden">
+  <div id="lbTop">
+    <span class="nm" id="lbName"></span>
+    <label style="color:#ccc">Score</label><input type="number" id="lbScore" step="any">
+    <button id="lbFull">Full</button><button id="lbHalf">Half</button><button id="lbZero">0</button>
+    <button id="lbPrev">◀ Prev</button><button id="lbNext">Next ▶</button><button id="lbClose">Close (Esc)</button>
+  </div>
+  <div id="lbBody"></div>
+</div>
+<div id="toast"></div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+const APP_VERSION = '1.7';          // bump this with each change
+const APP_DATE = '2026-12-04';
+const $ = s => document.querySelector(s);
+
+// ---------- storage (wrapped: can fail in private windows) ----------
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+};
+let rosters = store.get('hc.rosters', {});      // {className: [names]}
+let idMap   = store.get('hc.idmap', {});        // {oncampusNumber: rosterName}
+let settings = store.get('hc.settings', {period:'', max:10, miss:'0', size:300});
+
+// ---------- state ----------
+let subs = new Map();      // rosterName -> {folder, id, files:[]}
+let unmatched = [];        // [{folder, id, files}]
+let scores = {};           // rosterName -> value (string)
+let edited = new Set();
+let filter = 'all';
+let lbIndex = -1;
+let currentZipName = '';
+
+const roster = () => rosters[$('#period').value] || [];
+const maxPts = () => $('#maxPts').value;
+const missVal = () => $('#missVal').value;
+
+// ---------- name matching ----------
+// Camera/scanner file names like IMG_1234567.jpg are not students
+const CAMERA = /^(img|dsc|dscn|dcim|pxl|photo|image|scan|scanned|screenshot|screen shot|mvimg|vid|file|document|doc|pic|picture)$/i;
+const split = p => p.split(/[\\/]+/).filter(Boolean);   // zips can use / or \
+// "DeLaCruzMaria" -> "DeLaCruz, Maria" (splits before the last capital letter)
+function prettyName(lf){
+  const m = lf.match(/^(.*[a-z'’\-\.])([A-Z][^A-Z]*)$/);
+  return m ? `${m[1]}, ${m[2]}` : lf;
+}
+// Find every LastFirst_####### in a zip: {id: 'LastFirst'}
+function studentFolders(paths){
+  const found = {};
+  for (const p of paths){
+    const parts = split(p);
+    parts.forEach((seg, i) => {
+      const stem = i === parts.length - 1 ? seg.replace(/\.[^.]+$/,'') : seg;
+      const m = (i < parts.length - 1 ? seg.match(/^(.+?)_(\d{7})$/) : stem.match(/^([A-Za-z][A-Za-z'\- ]*?)_(\d{7})(?:[ _\-.].*)?$/));
+      if (m && !CAMERA.test(m[1])) found[m[2]] = m[1];
+    });
+  }
+  return found;
+}
+const norm = s => (s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z]/g,'');
+function nameParts(name){
+  const variants = [];
+  const nick = (name.match(/\(([^)]+)\)/)||[])[1];
+  const clean = name.replace(/\([^)]*\)/g,' ').replace(/\s+/g,' ').trim();
+  if (clean.includes(',')){
+    const [last, first] = clean.split(',',2).map(s=>s.trim());
+    variants.push([last, first]);
+  } else {
+    const w = clean.split(' ');
+    if (w.length > 1){ variants.push([w.slice(1).join(' '), w[0]]); variants.push([w.at(-1), w.slice(0,-1).join(' ')]); }
+    else variants.push([clean,'']);
+  }
+  const out = [];
+  for (const [last, first] of variants){
+    const firsts = new Set([norm(first), norm(first.split(' ')[0])]);
+    if (nick) firsts.add(norm(nick));
+    out.push({last: norm(last), firsts:[...firsts].filter(Boolean)});
+  }
+  return out;
+}
+function matchFolder(folderKey, id, names){
+  if (id && idMap[id] && names.includes(idMap[id])) return idMap[id];
+  const exact = [], loose = [];
+  for (const n of names){
+    for (const p of nameParts(n)){
+      if (p.firsts.some(f => p.last + f === folderKey)) { exact.push(n); break; }
+      if (folderKey.startsWith(p.last) && p.last.length >= 2){
+        const rest = folderKey.slice(p.last.length);
+        if (rest && p.firsts.some(f => f.startsWith(rest) || rest.startsWith(f) || (rest.length>=3 && f.startsWith(rest.slice(0,3))))) { loose.push(n); break; }
+      }
+    }
+  }
+  const ex = [...new Set(exact)], lo = [...new Set(loose)];
+  if (ex.length === 1) return ex[0];
+  if (!ex.length && lo.length === 1) return lo[0];
+  return null;
+}
+
+// ---------- zip loading ----------
+const IMG = ['jpg','jpeg','png','gif','webp','bmp'];
+function fileKind(n){ const e = n.split('.').pop().toLowerCase(); return e==='pdf' ? 'pdf' : IMG.includes(e) ? 'img' : e==='heic'||e==='heif' ? 'heic' : 'other'; }
+const MIME = {pdf:'application/pdf',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',bmp:'image/bmp'};
+
+async function loadZip(file){
+  if (!roster().length){ pendingZip = file; toast('Add a roster for this class first (Rosters…)'); $('#rosterDlg').showModal(); fillRosterDlg(); return; }
+  pendingZip = null;
+  let zip;
+  try { zip = await JSZip.loadAsync(file); } catch(e){ toast('Could not open that zip file.'); return; }
+  cleanup();
+  currentZipName = file.name.replace(/\.zip$/i,'');
+  const groups = new Map();
+  const entries = [];
+  zip.forEach((path, entry) => { if (!entry.dir) entries.push([path, entry]); });
+  // Zips made on Windows can use backslashes, so split on either kind of slash
+  const topDirs = new Set(entries.map(([p]) => split(p)).filter(a => a.length > 1).map(a => a[0]));
+  for (const [path, entry] of entries){
+    const parts = split(path);
+    const fname = parts.at(-1);
+    if (parts.some(p => p === '__MACOSX') || fname.startsWith('.') || fname === 'Thumbs.db' || fname === 'desktop.ini') continue;
+    let folder = null;
+    const idx = parts.findIndex((p,i) => i < parts.length-1 && /_\d{7}$/.test(p) && !CAMERA.test(p.replace(/_\d+$/,'')));
+    if (idx >= 0) folder = parts[idx];
+    else {
+      // Student may be in the file name itself, e.g. DoeJane_1234567.pdf or DoeJane_1234567_hw.pdf
+      const m = fname.replace(/\.[^.]+$/,'').match(/^([A-Za-z][A-Za-z'\- ]*?_\d{7})(?:[ _\-.].*)?$/);
+      if (m && !CAMERA.test(m[1].replace(/_\d+$/,''))) folder = m[1];
+      else if (parts.length >= 3) folder = parts.at(-2);
+      else if (parts.length === 2 && topDirs.size > 1) folder = parts[0];
+    }
+    const gkey = folder ?? ('\u0000' + path);   // no student info: each file stands alone
+    if (!groups.has(gkey)) groups.set(gkey, []);
+    const kind = fileKind(fname);
+    const ext = fname.split('.').pop().toLowerCase();
+    const blob = await entry.async('blob');
+    const typed = new Blob([blob], {type: MIME[ext] || 'application/octet-stream'});
+    groups.get(gkey).push({name: fname, path, kind, url: URL.createObjectURL(typed), blob: typed});
+  }
+  const names = roster();
+  for (const [gkey, files] of groups){
+    const loose = gkey.startsWith('\u0000');
+    const folder = loose ? files[0].name : gkey;
+    files.sort((a,b) => a.name.localeCompare(b.name, undefined, {numeric:true}));
+    const m = folder.match(/^(.*?)_(\d+)$/);
+    const id = m ? m[2] : null;
+    const who = loose ? null : matchFolder(norm(m ? m[1] : folder), id, names.filter(n => !subs.has(n)));
+    if (who){ subs.set(who, {folder, id, files}); }
+    else unmatched.push({folder, id, files, loose});
+  }
+  resetScores();
+  $('#drop').classList.add('hidden');
+  $('#work').classList.remove('hidden');
+  render();
+}
+
+function cleanup(){
+  for (const s of [...subs.values(), ...unmatched]) for (const f of s.files) URL.revokeObjectURL(f.url);
+  subs = new Map(); unmatched = []; scores = {}; edited = new Set();
+}
+function resetScores(){
+  for (const n of roster()) if (!edited.has(n)) scores[n] = subs.has(n) ? String(maxPts()) : missVal();
+}
+
+// ---------- PDF rendering (queued so 30 PDFs don't render at once) ----------
+const pdfCache = new Map();
+function getPdf(f){ if (!pdfCache.has(f.url)) pdfCache.set(f.url, f.blob.arrayBuffer().then(b => pdfjsLib.getDocument({data:b}).promise)); return pdfCache.get(f.url); }
+let queue = Promise.resolve();
+function renderPdfPage(f, pageNum, width, canvas){
+  const job = async () => {
+    try{
+      const pdf = await getPdf(f);
+      const page = await pdf.getPage(pageNum);
+      const v1 = page.getViewport({scale:1});
+      const vp = page.getViewport({scale: width / v1.width});
+      canvas.width = vp.width; canvas.height = vp.height;
+      await page.render({canvasContext: canvas.getContext('2d'), viewport: vp}).promise;
+      return pdf.numPages;
+    }catch(e){ const p = canvas.parentElement; if (p) p.innerHTML = '<div class="ph">Could not read this PDF</div>'; return 0; }
+  };
+  const r = queue.then(job); queue = r.catch(()=>{}); return r;
+}
+// HEIC (iPhone/iPad photos): convert to JPEG in the browser, one at a time, then treat as an image
+let heicQueue = Promise.resolve();
+function ensureImage(f){
+  if (f.kind !== 'heic') return Promise.resolve(true);
+  if (!f.converting){
+    f.converting = heicQueue.then(async () => {
+      try{
+        let out = await heic2any({blob: f.blob, toType: 'image/jpeg', quality: 0.85});
+        if (Array.isArray(out)) out = out[0];
+        URL.revokeObjectURL(f.url); f.blob = out; f.url = URL.createObjectURL(out); f.kind = 'img'; return true;
+      }catch(e){ f.kind = 'other'; f.failed = true; return false; }
+    });
+    heicQueue = f.converting.catch(()=>{});
+  }
+  return f.converting;
+}
+function previewInto(el, f, width, badgeEl){
+  if (f.kind === 'heic'){
+    el.innerHTML = '<div class="ph">Converting iPad photo…</div>';
+    ensureImage(f).then(() => previewInto(el, f, width, badgeEl));
+    return;
+  }
+  el.innerHTML = '';
+  if (f.kind === 'img'){ const im = new Image(); im.src = f.url; im.loading = 'lazy'; el.appendChild(im); }
+  else if (f.kind === 'pdf'){
+    const c = document.createElement('canvas'); el.appendChild(c);
+    renderPdfPage(f, 1, width, c).then(n => { if (badgeEl && n > 1) { badgeEl.textContent = n + ' pages'; badgeEl.classList.remove('hidden'); } });
+  }
+  else el.innerHTML = `<div class="ph">${f.failed ? 'Could not convert this photo' : 'No preview'}<br><small>${esc(f.name)}</small></div>`;
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+// ---------- render ----------
+function statusOf(n){ return edited.has(n) ? 'edited' : subs.has(n) ? 'in' : 'missing'; }
+function render(){
+  const names = roster();
+  const grid = $('#grid'); grid.innerHTML = '';
+  const tileW = +$('#size').value;
+  names.forEach((n, i) => {
+    const st = statusOf(n);
+    if (filter === 'in' && !subs.has(n)) return;
+    if (filter === 'missing' && subs.has(n)) return;
+    if (filter === 'edited' && st !== 'edited') return;
+    const s = subs.get(n);
+    const t = document.createElement('div');
+    t.className = 'tile' + (s ? '' : ' missing') + (st === 'edited' ? ' edited' : '');
+    t.dataset.name = n;
+    const stLabel = st === 'edited' ? `<span class="st edit">Edited</span>` : s ? `<span class="st ok">Turned in</span>` : `<span class="st bad">Missing</span>`;
+    t.innerHTML = `<div class="th"><span class="nm" title="${esc(n)}">${esc(n)}</span>${stLabel}</div>
+      <div class="prev">${s ? '' : '<div class="ph">Nothing uploaded</div>'}<span class="badge hidden"></span></div>
+      ${s && s.files.length > 1 ? '<div class="strip"></div>' : ''}
+      <div class="sc"><input type="number" step="any" value="${esc(scores[n] ?? '')}"><button data-v="full">Full</button><button data-v="half">Half</button><button data-v="0">0</button><span class="sp"></span></div>`;
+    const prev = t.querySelector('.prev'), badge = t.querySelector('.badge');
+    if (s){
+      const holder = document.createElement('div'); holder.style.cssText = 'width:100%;height:100%;display:flex;align-items:center;justify-content:center';
+      prev.prepend(holder);
+      previewInto(holder, s.files[0], Math.max(tileW*1.5, 450), badge);
+      if (s.files.length > 1){
+        badge.textContent = s.files.length + ' files'; badge.classList.remove('hidden');
+        const strip = t.querySelector('.strip');
+        s.files.forEach((f, fi) => {
+          const m = document.createElement('div'); m.className = 'mini' + (fi === 0 ? ' cur' : ''); m.title = f.name;
+          if (f.kind === 'img'){ const im = new Image(); im.src = f.url; im.loading='lazy'; m.appendChild(im); }
+          else if (f.kind === 'heic'){ m.textContent = 'HEIC'; ensureImage(f).then(ok => { if (ok){ m.textContent=''; const im = new Image(); im.src = f.url; m.appendChild(im); } }); }
+          else m.textContent = f.kind.toUpperCase();
+          m.onclick = () => { strip.querySelectorAll('.mini').forEach(x => x.classList.remove('cur')); m.classList.add('cur'); previewInto(holder, f, Math.max(tileW*1.5,450), null); };
+          strip.appendChild(m);
+        });
+      }
+      prev.onclick = () => openLb(i);
+    }
+    const inp = t.querySelector('.sc input');
+    inp.onchange = () => setScore(n, inp.value);
+    t.querySelectorAll('.sc button').forEach(b => b.onclick = () => setScore(n, quick(b.dataset.v)));
+    grid.appendChild(t);
+  });
+  renderUnmatched(); renderOut(); renderSummary();
+}
+function quick(v){ const m = +maxPts(); return v === 'full' ? String(m) : v === 'half' ? String(Math.round(m/2*100)/100) : '0'; }
+function setScore(n, v){
+  scores[n] = v;
+  const def = subs.has(n) ? String(maxPts()) : missVal();
+  if (v === def) edited.delete(n); else edited.add(n);
+  const t = document.querySelector(`.tile[data-name="${CSS.escape(n)}"]`);
+  if (t){
+    t.querySelector('.sc input').value = v;
+    t.classList.toggle('edited', edited.has(n));
+    const st = t.querySelector('.st');
+    if (edited.has(n)){ st.className = 'st edit'; st.textContent = 'Edited'; }
+    else if (subs.has(n)){ st.className = 'st ok'; st.textContent = 'Turned in'; }
+    else { st.className = 'st bad'; st.textContent = 'Missing'; }
+  }
+  renderOut(); renderSummary();
+}
+function renderSummary(){
+  const names = roster();
+  const nin = names.filter(n => subs.has(n)).length;
+  $('#asgName').textContent = currentZipName;
+  $('#cOk').textContent = `${nin} turned in`;
+  $('#cMiss').textContent = `${names.length - nin} missing`;
+  $('#cEdit').textContent = `${edited.size} edited`;
+  $('#cUnm').textContent = `${unmatched.length} unmatched`;
+  $('#cEdit').classList.toggle('hidden', !edited.size);
+  $('#cUnm').classList.toggle('hidden', !unmatched.length);
+}
+function renderOut(){
+  const names = roster();
+  $('#outList').textContent = names.map(n => `${(scores[n] ?? '').toString().padStart(5)}   ${n}`).join('\n');
+}
+function renderUnmatched(){
+  const p = $('#unmPanel'), list = $('#unmList');
+  p.classList.toggle('hidden', !unmatched.length);
+  list.innerHTML = '';
+  const free = roster().filter(n => !subs.has(n));
+  const taken = roster().filter(n => subs.has(n));
+  unmatched.forEach((u, ui) => {
+    const row = document.createElement('div'); row.className = 'unm-row';
+    const thumbs = document.createElement('div'); thumbs.className = 'unm-thumbs';
+    u.files.forEach(f => {
+      const t = document.createElement('div'); t.className = 'unm-thumb'; t.title = 'Click to open full size';
+      previewInto(t, f, 240, null);
+      t.onclick = async () => { await ensureImage(f); window.open(f.url, '_blank'); };
+      thumbs.appendChild(t);
+    });
+    const info = document.createElement('div'); info.className = 'unm-info';
+    info.innerHTML = `<code>${esc(u.folder)}</code><div class="hint">${u.files.length} file${u.files.length>1?'s':''} · in zip as: ${esc(u.files[0].path)}</div>`;
+    row.append(thumbs, info);
+    const sel = document.createElement('select');
+    sel.innerHTML = '<option value="">Choose student…</option>' + free.map(n => `<option>${esc(n)}</option>`).join('')
+      + (taken.length ? '<optgroup label="Already has files (adds to them)">' + taken.map(n => `<option>${esc(n)}</option>`).join('') + '</optgroup>' : '')
+      + (u.id && !u.loose ? `<option value="__new__">+ Add ${esc(prettyName(u.folder.replace(/_\d+$/,'')))} to this class</option>` : '');
+    sel.onchange = () => {
+      if (!sel.value) return;
+      if (sel.value === '__new__'){
+        const nm = prettyName(u.folder.replace(/_\d+$/,''));
+        const r = rosters[$('#period').value];
+        if (!r.includes(nm)){
+          let at = r.findIndex(x => x.localeCompare(nm) > 0); if (at < 0) at = r.length;
+          r.splice(at, 0, nm); store.set('hc.rosters', rosters);
+          toast(`Added ${nm}. Check that the gradebook order still matches.`);
+        }
+        const opt = document.createElement('option'); opt.value = nm; sel.appendChild(opt); sel.value = nm;
+      }
+      const prior = subs.get(sel.value);
+      if (prior) prior.files.push(...u.files); else subs.set(sel.value, {folder: u.folder, id: u.id, files: u.files});
+      if (u.id){ idMap[u.id] = sel.value; store.set('hc.idmap', idMap); }
+      unmatched.splice(ui, 1); edited.delete(sel.value); scores[sel.value] = String(maxPts()); render();
+    };
+    const skip = document.createElement('button'); skip.textContent = 'Ignore';
+    skip.onclick = () => { unmatched.splice(ui, 1); render(); };
+    row.append(sel, skip); list.appendChild(row);
+  });
+}
+
+// ---------- lightbox ----------
+function openLb(i){ lbIndex = i; $('#lb').classList.remove('hidden'); document.body.style.overflow='hidden'; fillLb(); }
+function closeLb(){ $('#lb').classList.add('hidden'); document.body.style.overflow=''; lbIndex = -1; $('#lbBody').innerHTML=''; }
+function stepLb(d){
+  const names = roster(); let i = lbIndex;
+  do { i += d; } while (i >= 0 && i < names.length && !subs.has(names[i]));
+  if (i >= 0 && i < names.length){ lbIndex = i; fillLb(); }
+}
+function fillLb(){
+  const n = roster()[lbIndex], s = subs.get(n);
+  $('#lbName').textContent = n;
+  $('#lbScore').value = scores[n] ?? '';
+  const body = $('#lbBody'); body.innerHTML = ''; body.scrollTop = 0;
+  const w = Math.min(1100, window.innerWidth - 40) * (window.devicePixelRatio > 1 ? 1.5 : 1);
+  s.files.forEach(async f => {
+    const lab = document.createElement('div'); lab.className = 'fname'; lab.textContent = f.name; body.appendChild(lab);
+    if (f.kind === 'heic'){
+      const im = new Image(); body.appendChild(im);
+      if (await ensureImage(f)) im.src = f.url;
+    }
+    else if (f.kind === 'img'){ const im = new Image(); im.src = f.url; body.appendChild(im); }
+    else if (f.kind === 'pdf'){
+      const holder = document.createElement('div'); holder.style.cssText='display:flex;flex-direction:column;gap:14px;align-items:center;width:100%'; body.appendChild(holder);
+      const pdf = await getPdf(f).catch(()=>null); if (!pdf) return;
+      for (let p = 1; p <= pdf.numPages; p++){ const c = document.createElement('canvas'); holder.appendChild(c); renderPdfPage(f, p, w, c); }
+    } else {
+      const a = document.createElement('a'); a.href = f.url; a.download = f.name; a.textContent = 'Download ' + f.name; a.style.color = '#fff'; body.appendChild(a);
+    }
+  });
+}
+$('#lbClose').onclick = closeLb;
+$('#lbPrev').onclick = () => stepLb(-1);
+$('#lbNext').onclick = () => stepLb(1);
+$('#lbScore').onchange = () => setScore(roster()[lbIndex], $('#lbScore').value);
+$('#lbFull').onclick = () => { setScore(roster()[lbIndex], quick('full')); $('#lbScore').value = quick('full'); };
+$('#lbHalf').onclick = () => { setScore(roster()[lbIndex], quick('half')); $('#lbScore').value = quick('half'); };
+$('#lbZero').onclick = () => { setScore(roster()[lbIndex], '0'); $('#lbScore').value = '0'; };
+document.addEventListener('keydown', e => {
+  if (lbIndex < 0 || e.target.tagName === 'INPUT') return;
+  if (e.key === 'Escape') closeLb();
+  else if (e.key === 'ArrowRight') stepLb(1);
+  else if (e.key === 'ArrowLeft') stepLb(-1);
+});
+
+// ---------- copy ----------
+async function copyText(t){
+  try { await navigator.clipboard.writeText(t); }
+  catch(e){ const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+}
+$('#sendAhk').onclick = async () => { await copyText('##HWC-SCORES##\n' + roster().map(n => scores[n] ?? '').join('\n')); toast('Sent ' + roster().length + ' scores. Switch to the OnCampus gradebook.'); };
+$('#copyScores').onclick = async () => { await copyText(roster().map(n => scores[n] ?? '').join('\n')); toast('Scores copied: ' + roster().length + ' lines'); };
+$('#copyBoth').onclick = async () => { await copyText(roster().map(n => `${n}\t${scores[n] ?? ''}`).join('\n')); toast('Names + scores copied'); };
+
+// ---------- rosters ----------
+function fillPeriods(){
+  const sel = $('#period'); const keys = Object.keys(rosters);
+  sel.innerHTML = keys.length ? keys.map(k => `<option>${esc(k)}</option>`).join('') : '<option value="">(no classes yet)</option>';
+  if (keys.includes(settings.period)) sel.value = settings.period;
+}
+function fillRosterDlg(name){
+  backupInfo();
+  const keys = Object.keys(rosters);
+  $('#rSel').innerHTML = '<option value="">+ New class</option>' + keys.map(k => `<option>${esc(k)}</option>`).join('');
+  const pick = name ?? $('#period').value;
+  $('#rSel').value = keys.includes(pick) ? pick : '';
+  $('#rName').value = $('#rSel').value;
+  $('#rText').value = (rosters[$('#rSel').value] || []).join('\n');
+}
+function parseRoster(text){
+  return text.split(/\r?\n/).map(line => {
+    const cells = line.split('\t').map(c => c.trim()).filter(c => /[a-zA-Z]/.test(c));
+    return (cells[0] || '').replace(/^"|"$/g,'').trim();
+  }).filter(Boolean);
+}
+$('#editRoster').onclick = () => { fillRosterDlg(); $('#rosterDlg').showModal(); };
+$('#rSel').onchange = () => fillRosterDlg($('#rSel').value);
+$('#rClose').onclick = () => $('#rosterDlg').close();
+// A zip that arrived before there was a roster loads once the roster dialog closes
+$('#rosterDlg').addEventListener('close', () => { if (pendingZip && roster().length) loadZip(pendingZip); });
+let pendingIds = null;   // {id: name} from "Build from zip", applied on Save
+$('#rFromZip').onclick = () => $('#rZip').click();
+$('#rZip').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  let zip; try { zip = await JSZip.loadAsync(f); } catch(err){ toast('Could not open that zip file.'); return; }
+  const found = studentFolders(Object.keys(zip.files));
+  const list = Object.entries(found).map(([id, lf]) => [id, prettyName(lf), lf]).sort((a,b) => a[2].localeCompare(b[2]));
+  if (!list.length){ toast('No LastFirst_####### folders found in that zip'); return; }
+  pendingIds = Object.fromEntries(list.map(([id, name]) => [id, name]));
+  $('#rText').value = list.map(x => x[1]).join('\n');
+  $('#rName').focus();
+  toast(`Found ${list.length} students. Check the order and spelling, name the class, then Save.`);
+};
+$('#rSave').onclick = () => {
+  const name = $('#rName').value.trim(); if (!name){ toast('Give the class a name'); return; }
+  const list = parseRoster($('#rText').value); if (!list.length){ toast('Paste at least one name'); return; }
+  const old = $('#rSel').value; if (old && old !== name) delete rosters[old];
+  rosters[name] = list; store.set('hc.rosters', rosters);
+  if (pendingIds){
+    for (const [id, n] of Object.entries(pendingIds)) if (list.includes(n)) idMap[id] = n;
+    store.set('hc.idmap', idMap); pendingIds = null;
+  }
+  settings.period = name; saveSettings(); fillPeriods(); fillRosterDlg(name);
+  toast(`Saved ${list.length} students in ${name}`);
+  if (subs.size || unmatched.length) rematch();
+};
+$('#rDelete').onclick = () => {
+  const k = $('#rSel').value; if (!k) return;
+  delete rosters[k]; store.set('hc.rosters', rosters); fillPeriods(); fillRosterDlg(); toast('Deleted ' + k);
+};
+function rematch(){
+  const all = [...subs.values(), ...unmatched]; subs = new Map(); unmatched = []; edited = new Set(); scores = {};
+  const names = roster();
+  for (const g of all){
+    const m = g.folder.match(/^(.*?)_(\d+)$/);
+    const who = g.loose ? null : matchFolder(norm(m ? m[1] : g.folder), g.id, names.filter(n => !subs.has(n)));
+    if (who) subs.set(who, g); else unmatched.push(g);
+  }
+  resetScores(); render();
+}
+
+// ---------- backup (export / import) ----------
+function backupInfo(){
+  const last = store.get('hc.lastBackup', null);
+  $('#bInfo').textContent = (last ? 'Last exported ' + new Date(last).toLocaleDateString() + '. ' : 'Not exported yet. ')
+    + 'The backup file holds your rosters, matches and settings (it contains student names, so keep it somewhere private, like your school Drive).';
+}
+$('#bExport').onclick = () => {
+  const data = {app: 'homework-checker', version: 1, appVersion: APP_VERSION, exported: new Date().toISOString(), rosters, idMap, settings};
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'}));
+  a.download = 'homework-checker-backup-' + new Date().toISOString().slice(0,10) + '.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  store.set('hc.lastBackup', Date.now()); backupInfo(); toast('Backup saved to your Downloads folder');
+};
+$('#bImport').onclick = () => $('#bFile').click();
+$('#bFile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  let data; try { data = JSON.parse(await f.text()); } catch(err) { toast('That file is not a valid backup'); return; }
+  if (!data || data.app !== 'homework-checker' || typeof data.rosters !== 'object'){ toast('That file is not a Homework Checker backup'); return; }
+  const n = Object.keys(data.rosters).length;
+  const clash = Object.keys(data.rosters).filter(k => rosters[k]);
+  if (clash.length && !confirm(`Import ${n} class(es)? These will be replaced with the backup's version: ${clash.join(', ')}`)) return;
+  Object.assign(rosters, data.rosters); Object.assign(idMap, data.idMap || {});
+  store.set('hc.rosters', rosters); store.set('hc.idmap', idMap);
+  if (data.settings && !settings.period) { settings = Object.assign(settings, data.settings); store.set('hc.settings', settings); }
+  fillPeriods(); fillRosterDlg(); toast(`Imported ${n} class(es)`);
+  if (subs.size || unmatched.length) rematch();
+};
+
+// ---------- settings + misc ----------
+function saveSettings(){ settings.period = $('#period').value; settings.max = $('#maxPts').value; settings.miss = $('#missVal').value; settings.size = $('#size').value; store.set('hc.settings', settings); }
+$('#period').onchange = () => { saveSettings(); if (subs.size || unmatched.length) rematch(); };
+$('#maxPts').onchange = () => { saveSettings(); resetScores(); render(); };
+$('#missVal').onchange = () => { saveSettings(); resetScores(); render(); };
+$('#size').oninput = () => document.documentElement.style.setProperty('--tile', $('#size').value + 'px');
+$('#size').onchange = () => { saveSettings(); render(); };
+document.querySelectorAll('.filters button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.filters button').forEach(x => x.classList.remove('on')); b.classList.add('on'); filter = b.dataset.f; render();
+});
+$('#newZip').onclick = () => $('#zipInput').click();
+const drop = $('#drop');
+drop.onclick = () => $('#zipInput').click();
+$('#zipInput').onchange = e => { if (e.target.files[0]) loadZip(e.target.files[0]); e.target.value = ''; };
+['dragenter','dragover'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave','drop'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+document.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) loadZip(f); });
+$('#bmOpen').onclick = () => $('#bmDlg').showModal();
+$('#bmClose').onclick = () => $('#bmDlg').close();
+
+// ---------- OnCampus bookmark hand-off ----------
+// The "Check Homework" bookmark (src/bookmarklet.js) opens this page with ?oncampus=... and sends the
+// assignment zip from the OnCampus tab with postMessage. It never touches the network from here.
+let pendingZip = null;
+if (window.opener && /[?&]oncampus=/.test(location.search)){
+  let gotZip = false;
+  $('#drop strong').textContent = 'Getting the files from OnCampus…';
+  window.addEventListener('message', e => {
+    if (!/^https:\/\/[a-z0-9-]+\.myschoolapp\.com$/i.test(e.origin)) return;
+    if (!e.data || e.data.type !== 'hc-zip' || !(e.data.blob instanceof Blob)) return;
+    gotZip = true;
+    $('#drop strong').textContent = 'Drop the OnCampus “Download all files” zip here';
+    const nm = String(e.data.name || 'Assignment').replace(/[\\/:*?"<>|]/g, ' ').trim() || 'Assignment';
+    loadZip(new File([e.data.blob], nm + '.zip', {type: 'application/zip'}));
+  });
+  // Tell the OnCampus tab we're ready (repeat for a minute in case it isn't listening yet)
+  let pings = 0;
+  const ping = () => { if (gotZip || ++pings > 60) return; try { window.opener.postMessage({type: 'hc-ready'}, '*'); } catch(e){} setTimeout(ping, 1000); };
+  ping();
+}
+
+let toastT; function toast(m){ const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2200); }
+
+// init
+$('#ver').textContent = `Version ${APP_VERSION} (${APP_DATE})`;
+fillPeriods();
+$('#maxPts').value = settings.max ?? 10;
+$('#missVal').value = settings.miss ?? '0';
+$('#size').value = settings.size ?? 300;
+document.documentElement.style.setProperty('--tile', $('#size').value + 'px');
+if (!Object.keys(rosters).length) setTimeout(() => { fillRosterDlg(); $('#rosterDlg').showModal(); }, 300);
+</script>
+</body>
+</html>
