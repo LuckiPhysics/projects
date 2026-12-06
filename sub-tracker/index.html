@@ -226,6 +226,16 @@ tr.me td{background:var(--gold-soft);font-weight:700}
 .fixbox select{margin:6px 0 10px}
 .fixbox .seg{margin:6px 0 4px}
 .drow .fixbtn{margin-left:8px;vertical-align:baseline}
+.subtabs{display:flex;flex-wrap:wrap;margin:2px 0 18px;width:100%}
+.subtabs button{flex:1 1 auto;min-width:0;font-weight:600}
+.subtabs button[aria-pressed="true"]{background:var(--ink,#1F2633);color:var(--surface)}
+.setrow{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 0;border-top:1px solid var(--line)}
+.setrow:first-of-type{border-top:0}
+.setrow .seg button{min-width:72px}
+.linkbtn{background:none;border:0;padding:0;min-height:0;color:var(--maroon);font-weight:700;text-align:left;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+tr.covrow td{background:var(--bg,#F3F4F6);padding:6px 12px 10px}
+.covlist{margin:0;padding-left:18px;font-size:.9rem}
+.covlist li{margin:3px 0}
 .small-label{display:block;font-weight:700;font-size:.92rem;margin:2px 0 -4px}
 details.thanks{margin-top:30px;border-top:1px solid var(--line);padding-top:6px}
 details.thanks > summary{font-size:1rem}
@@ -370,6 +380,7 @@ const DEFAULT_SETTINGS = [
   ['Weekly roundup day', 'Monday', 'Free colleagues get one email a week listing open periods they could cover. If that day is a day off, it goes out the next school day.'],
   ['Count covers since', '', 'Tally and thanks board only count covers on or after this date. Change it each semester.'],
   ['Thanks board size', '5', 'How many names each thanks list shows'],
+  ['Show who’s out on Home', '', 'Departments whose Home page lists who’s out on the next school day, for example "Science, Math", or "All". Blank = nobody (off). Chairs can switch their own department on or off in Admin → Settings.'],
   ['Email delivery', 'Daily digest', '"Daily digest" holds personal updates (someone offered to cover your class, you were picked) for one morning email. "Instant" sends each one right away, and new requests too. Anything about today or the next school day always goes out instantly. Anyone can be switched with the Roster’s Emails column.'],
   ['Digest hours', '6', 'When the digest goes out, as hours on a 24-hour clock: "6" is about 6 AM, "6, 15" is 6 AM and 3 PM. Rerun Turn on daily emails after changing this.']
 ];
@@ -596,10 +607,30 @@ function settings_() {
     roundupDay: Math.max(1, WEEKDAYS_.findIndex(d => d.toLowerCase() === String(s['Weekly roundup day'] || 'Monday').trim().toLowerCase())),
     since: normDate_(s['Count covers since']),
     boardSize: Number(s['Thanks board size']) || 5,
+    outHome: outSetting_(s['Show who’s out on Home']),
     emailMode: /instant/i.test(s['Email delivery'] || '') ? 'instant' : 'digest',
     digestHours: String(s['Digest hours'] || '6').split(/[^0-9]+/).filter(x => x !== '').map(Number).filter(h => h >= 0 && h < 24)
   };
   return SETTINGS_;
+}
+
+// "Show who's out on Home": "All", or a list of departments
+function outSetting_(v) {
+  v = String(v || '').trim();
+  return { all: /^all$/i.test(v), depts: /^all$/i.test(v) ? [] : v.split(/[,;]/).map(x => x.trim()).filter(Boolean) };
+}
+function outOn_(cfg, dept) {
+  const d = String(dept || '').toLowerCase();
+  return cfg.outHome.all || cfg.outHome.depts.some(x => x.toLowerCase() === d);
+}
+function allDepts_(st) {
+  return st.teachers.map(t => t.dept).filter((d, i, a) => d && !st.teachers.every(x => x.dept !== d || x.noSchedule) && a.indexOf(d) === i).sort();
+}
+function setSetting_(key, value) {
+  const r = readTable_(TABLES.settings).find(x => x.key === key);
+  if (r) setCells_(TABLES.settings, r._row, { value });
+  else appendRow_(TABLES.settings, { key, value, notes: (DEFAULT_SETTINGS.find(d => d[0] === key) || [])[2] || '' });
+  SETTINGS_ = null;
 }
 
 function ensureSettings_() {
@@ -1187,10 +1218,13 @@ function getAppData_() {
   const cal = calendarMap_();
   Object.keys(cal).forEach(d => { if (d >= today) calendar[d] = cal[d]; });
 
-  // Who's out on the next school day (today, if school is in session)
+  // Who's out on the next school day (today, if school is in session). Off unless the department
+  // switched it on (some teachers would rather their absences weren't on everyone's Home page).
+  // The office sees it for the departments that have it on.
+  const outVisible = who.master ? (cfg.outHome.all || cfg.outHome.depts.length > 0) : outOn_(cfg, me.dept);
   const outDate = schoolDayFrom_(cal, today), outBy = {};
   scoped.forEach(s => {
-    if (s.date !== outDate) return;
+    if (!outVisible || s.date !== outDate || !outOn_(cfg, deptOf_(st, s.requester))) return;
     const o = outBy[s.requester] = outBy[s.requester] || { name: nameOf_(st, s.requester), subject: subjectOf_(st, s.requester), dept: deptOf_(st, s.requester), periods: [], covered: true };
     o.periods.push(s.period);
     if (!s.fill.filled) o.covered = false;
@@ -1233,7 +1267,7 @@ function getAppData_() {
 
   const out = {
     me: { name: me.name, email, subject: me.subject, dept: me.dept, admin: who.admin, master: who.master, noSchedule: !!me.noSchedule },
-    today, since: cfg.since, calendar, myClasses: classesOf_(me), open, requests, thanks, out: outToday, board
+    today, since: cfg.since, calendar, myClasses: classesOf_(me), open, requests, thanks, out: outVisible ? outToday : null, board
   };
   if (who.admin) {
     out.admin = {
@@ -1249,7 +1283,12 @@ function getAppData_() {
       tally: all.sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)),
       teachers: st.teachers.filter(t => t.email && t.active && !t.noSchedule && inScope(t.email))
         .map(t => ({ email: t.email, name: t.name, dept: t.dept, classes: classesOf_(t) })),
-      depts: st.teachers.map(t => t.dept).filter((d, i, a) => d && !st.teachers.every(x => x.dept !== d || x.noSchedule) && a.indexOf(d) === i).sort()
+      depts: allDepts_(st)
+    };
+    // Admin → Settings: chairs switch "who's out" for their department; the office can change school-wide settings
+    out.admin.settings = {
+      out: (who.master ? out.admin.depts : [me.dept]).map(d => ({ dept: d, on: outOn_(cfg, d) })),
+      since: cfg.since, lastCall: cfg.remindDays, roundupDay: WEEKDAYS_[cfg.roundupDay], school: who.master
     };
   }
   return out;
@@ -1648,6 +1687,99 @@ function adminEmailPayroll_(month, dept) {
   return true;
 }
 
+/* ---------- Records: each teacher's covers (admins) ---------- */
+
+// Every cover since "Count covers since", grouped by the person who covered.
+// Chairs see their department's people; the office sees everyone.
+function coverRecords_(st, who, since) {
+  const today = today_(), inScope = e => who.master || deptOf_(st, e) === who.me.dept, per = {};
+  const entry = t => per[t.email] = per[t.email] || { email: t.email, name: t.name, dept: t.dept, teaching: 0, supervision: 0, total: 0, covers: [] };
+  st.teachers.filter(t => t.email && t.active && !t.noSchedule && inScope(t.email)).forEach(entry);
+  st.slots.filter(s => live_(s) && (!since || s.date >= since)).sort(bySlot_).forEach(s => {
+    s.signups.forEach(g => {
+      const t = teacherBy_(st, g.email);
+      if (g.kind === KINDS.BACKUP || !t || !inScope(t.email)) return;
+      const r = entry(t), amt = g.kind === KINDS.FULL ? 1 : 0.5;
+      if (s.type === 'Supervision') r.supervision += amt; else r.teaching += amt;
+      r.total += amt;
+      r.covers.push({ date: s.date, day: s.day, period: s.period, cls: s.cls, forName: nameOf_(st, s.requester), forDept: deptOf_(st, s.requester),
+        kind: g.kind, type: s.type, assigned: !!g.assignedBy, upcoming: s.date > today });
+    });
+  });
+  return { since: since || '', people: Object.keys(per).map(k => per[k]).sort((a, b) => a.dept.localeCompare(b.dept) || a.name.localeCompare(b.name)) };
+}
+function adminCovers() { return cached_(() => {
+  const st = state_(), who = me_(st);
+  if (!who.admin) throw new Error('Only admins can see records.');
+  return coverRecords_(st, who, settings_().since);
+}); }
+
+// The same records as a sheet tab, laid out like a chair's hand-kept sheet:
+// one row per teacher, their total, then Sub 1, Sub 2, ... with the date and period of each cover.
+function adminCoversSheet(dept) { return cached_(() => {
+  const st = state_(), who = me_(st);
+  if (!who.admin) throw new Error('Only admins can see records.');
+  const rec = coverRecords_(st, who, settings_().since);
+  const d = who.master ? (dept && dept !== 'All' ? dept : '') : who.me.dept;
+  const people = rec.people.filter(p => !d || p.dept === d);
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const short = x => { const [y, m, dd] = x.split('-').map(Number); return MON[m - 1] + ' ' + dd; };
+  const cell = c => short(c.date) + ' · P' + c.period + ' · for ' + c.forName +
+    (c.kind === KINDS.FIRST ? ' (1st half)' : c.kind === KINDS.SECOND ? ' (2nd half)' : '') + (c.type === 'Supervision' ? ' (supervision)' : '');
+  const most = people.reduce((m, p) => Math.max(m, p.covers.length), 0);
+  const head = ['Name', 'Department', 'Total', 'Teaching', 'Supervision'];
+  for (let i = 1; i <= most; i++) head.push('Sub ' + i);
+  const rows = [head].concat(people.map(p => {
+    const r = [p.name, p.dept, p.total, p.teaching, p.supervision].concat(p.covers.map(cell));
+    while (r.length < head.length) r.push('');
+    return r;
+  }));
+  const name = 'Covers by teacher' + (d ? ' ' + d : '');
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName(name) || ss.insertSheet(name);
+  sh.clear();
+  sh.getRange(1, 1, rows.length, head.length).setValues(rows);
+  sh.getRange(1, 1, 1, head.length).setFontWeight('bold');
+  return { name, people: people.length, since: rec.since };
+}); }
+
+/* ---------- Admin → Settings ---------- */
+
+// name: 'out' (value true/false, dept), 'since' (YYYY-MM-DD or ''), 'lastCall' (1-10), 'roundupDay' (Monday-Friday)
+// Chairs can only switch "who's out" for their own department. School-wide settings are for the office.
+function adminSaveSetting(name, value, dept) {
+  return withLock_(() => {
+    const st = state_(), who = me_(st);
+    if (!who.admin) throw new Error('Only admins can change settings.');
+    const cfg = settings_();
+    if (name === 'out') {
+      const depts = allDepts_(st), d = String(dept || (who.master ? '' : who.me.dept));
+      if (depts.indexOf(d) < 0) throw new Error('Pick a department.');
+      if (!who.master && d !== who.me.dept) throw new Error('Chairs can only change their own department.');
+      let list = cfg.outHome.all ? depts.slice() : depts.filter(x => outOn_(cfg, x));
+      list = list.filter(x => x !== d);
+      if (value === true || value === 'true') list.push(d);
+      list.sort();
+      setSetting_('Show who’s out on Home', list.length && list.length === depts.length ? 'All' : list.join(', '));
+    } else {
+      if (!who.master) throw new Error('Only the office can change school-wide settings.');
+      if (name === 'since') {
+        const v = value ? normDate_(value) : '';
+        if (value && !v) throw new Error('Pick a date.');
+        setSetting_('Count covers since', v);
+      } else if (name === 'lastCall') {
+        const n = Number(value);
+        if (!(n >= 1 && n <= 10 && Math.round(n) === n)) throw new Error('Pick a number of school days from 1 to 10.');
+        setSetting_('Last call (school days before)', String(n));
+      } else if (name === 'roundupDay') {
+        const v = WEEKDAYS_.slice(1, 6).find(x => x.toLowerCase() === String(value || '').toLowerCase());
+        if (!v) throw new Error('Pick a weekday.');
+        setSetting_('Weekly roundup day', v);
+      } else throw new Error('Unknown setting.');
+    }
+    return () => getAppData_();
+  });
+}
+
 /* ---------- Month calendar (admins) ---------- */
 
 // Every request in one month, past and future, grouped by date.
@@ -1965,7 +2097,7 @@ var google={script:{}};
 Object.defineProperty(google.script,'run',{get:function(){
   var ok=function(){}, fail=function(){};
   var r={withSuccessHandler:function(f){ok=f;return r;},withFailureHandler:function(f){fail=f;return r;}};
-  ['getAppData','getClaimData','createRequest','volunteer','pickCover','freeForRequest','cancelSignup','cancelSlot','adminAssign','nudge','adminPayroll','adminEmailPayroll','adminMonth','adminCandidates','coverChoices','recordCover'].forEach(function(n){
+  ['getAppData','getClaimData','createRequest','volunteer','pickCover','freeForRequest','cancelSignup','cancelSlot','adminAssign','nudge','adminPayroll','adminEmailPayroll','adminMonth','adminCandidates','coverChoices','recordCover','adminCovers','adminCoversSheet','adminSaveSetting'].forEach(function(n){
     r[n]=function(){var a=arguments; setTimeout(function(){
       try{ SETTINGS_=null; var out=window[n].apply(null,a); ok(JSON.parse(JSON.stringify(out))); }catch(e){ fail(e); }
       if(window.demoAfterCall) demoAfterCall();
@@ -1978,6 +2110,7 @@ Object.defineProperty(google.script,'run',{get:function(){
 <script>
 
 let MONTH='', MDATA=null, MDAY='', MSORT='teacher';
+let ATAB='needs', COVERS=null, COVOPEN={}; // Admin's own tabs; each teacher's covers (Records), loaded when opened
 let FIX=null; // Calendar: changing who covered a past period {id, split, full, first, second, people, saving}
 let CD=null; // email-button page: just the one period, until the whole app has loaded behind it
 let D=null, TAB='home', REPORT=null, REPORT_MONTH='', OPENVIEW='list', DAYFILTER='', VIEWDEPT='All', CLAIM=null;
@@ -2318,10 +2451,12 @@ function viewHome(){
     return `<li class="${m.saving?'is-saving':''}"><span><b>${fmtDate(s.date)}, period ${s.period}</b>${m.kind!=='Full'?' ('+esc(m.kind.toLowerCase())+')':''}<span class="meta" style="display:block;margin:0">For ${esc(s.requester)}, waiting for them to pick</span></span>
       ${m.saving?savingTag(m):btn('Take back','unsign',m.id,'','small danger')}</li>`;}).join('')}</ul>`;
   const O=D.out;
+  if(O){
   h+=`<h2>${O.isToday?'Out today':'Out '+fmtDate(O.date)}</h2>`;
   h+=O.people.length?`<ul class="outlist">${O.people.slice().sort((a,b)=>(a.dept||'').localeCompare(b.dept||'')||a.name.localeCompare(b.name)).map(p=>`<li><span><b>${esc(p.name)}</b>${D.me.master&&p.dept?', '+esc(p.dept):p.subject?', '+esc(p.subject):''}<span class="meta" style="display:block;margin:0">Period${p.periods.length>1?'s':''} ${p.periods.join(', ')}</span></span>
       <span class="${p.covered?'ok':'needs'}">${p.covered?'Covered':'Needs a sub'}</span></li>`).join('')}</ul>`
     :`<div class="empty">No one has a planned absence${O.isToday?' today':' that day'}.</div>`;
+  }
   return h+`<details class="thanks"><summary>Thanks board</summary>${thanksHtml()}</details>`;
 }
 
@@ -2341,8 +2476,12 @@ function viewAdmin(){
   const A=D.admin;
   let h='';
   if(D.me.master) h+=`<div class="field"><label for="vdept">Department</label><select id="vdept" data-f="vdept"><option value="All">All departments</option>${A.depts.map(x=>`<option ${VIEWDEPT===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div>`;
-  h+=`<h2>Needs coverage</h2>`;
   const needs=A.needs.filter(s=>inView(s.dept)), covered=A.covered.filter(s=>inView(s.dept));
+  h+=`<div class="seg subtabs" aria-label="Admin sections">${[['needs','Needs a sub ('+needs.length+')'],['covered','Covered ('+covered.length+')'],['records','Records'],['settings','Settings']]
+    .map(([k,l])=>`<button data-a="atab" data-id="${k}" aria-pressed="${ATAB===k}">${l}</button>`).join('')}</div>`;
+  if(ATAB==='covered') return h+(covered.length?covered.map(s=>`<div class="slot done">${slotHead(s)}<div class="meta">For ${esc(s.requester)}</div>${deptTag(s.dept)}${signupList(s,true)}</div>`).join(''):`<div class="empty">No upcoming covered periods.</div>`);
+  if(ATAB==='records') return h+adminRecords();
+  if(ATAB==='settings') return h+adminSettings();
   h+=needs.length?legend()+needs.map(s=>{
     const f=s.fill;
     return `<div class="slot ${fillClass(f)}"><span class="status">${fillLabel(f)}</span>${slotHead(s)}
@@ -2352,7 +2491,31 @@ function viewAdmin(){
         :(s.volunteers&&s.volunteers.length?'':`<div class="warn">No one is free this period.</div>`)}
       <div class="actions">${(s.freeHere+s.freeOther)&&!s.nudged?btn('Email free colleagues','nudge',s.id):''}${btn('Cancel request','cancelslot',s.id,'','danger')}</div></div>`;
   }).join(''):`<div class="empty">Every upcoming period is covered.</div>`;
-  h+=`<h2>Covered</h2>`+(covered.length?covered.map(s=>`<div class="slot done">${slotHead(s)}<div class="meta">For ${esc(s.requester)}</div>${signupList(s,true)}</div>`).join(''):`<div class="empty">No upcoming covered periods.</div>`);
+  return h;
+}
+
+// Records: each teacher's covers (tap a name), the same as a sheet tab, and the monthly payroll report
+function adminRecords(){
+  const A=D.admin;
+  let h='';
+  if(!COVERS){
+    if(!adminRecords.busy){adminRecords.busy=1; quietCall('adminCovers').then(r=>{adminRecords.busy=0;COVERS=r;if(TAB==='admin'&&ATAB==='records')render();}).catch(e=>{adminRecords.busy=0;toast(friendly(e),true);});}
+  }
+  const byEmail={}; (COVERS?COVERS.people:[]).forEach(p=>{byEmail[p.email]=p;});
+  const cols=D.me.master?7:6;
+  h+=`<h2>Covers by teacher${D.since?' since '+fmtDate(D.since):''}</h2>
+    <p class="hint">Tap a name to see each cover: the day, the period, and whose class. Half periods count as 0.5. “Assigned” means a chair or the office picked them. Only admins see this.</p>
+    <div class="scroll"><table><thead><tr><th>Name</th>${D.me.master?'<th>Department</th>':''}<th class="n">Teaching</th><th class="n">Supervision</th><th class="n">Assigned</th><th class="n">Tough</th><th class="n">Super</th></tr></thead><tbody>
+    ${A.tally.filter(r=>inView(r.dept)).map(r=>{
+      const open=!!COVOPEN[r.email], p=byEmail[r.email], n=r.teaching+r.supervision;
+      const row=`<tr class="${r.email===D.me.email?'me':''}"><td>${n?`<button class="linkbtn" data-a="covopen" data-id="${esc(r.email)}" aria-expanded="${open}">${esc(r.name)}</button>`:esc(r.name)}</td>${D.me.master?`<td>${esc(r.dept||'')}</td>`:''}<td class="n">${r.teaching}</td><td class="n">${r.supervision}</td><td class="n">${r.assigned}</td><td class="n">${r.tough}</td><td class="n">${r.superTough}</td></tr>`;
+      if(!open) return row;
+      const list=!COVERS?'<p class="hint" style="margin:0">Loading…</p>':!p||!p.covers.length?'<p class="hint" style="margin:0">No covers.</p>':
+        `<ol class="covlist">${p.covers.map(c=>`<li>${fmtDate(c.date)}, period ${c.period}${c.cls?' ('+esc(c.cls)+')':''}, for ${esc(c.forName)}${c.forDept&&c.forDept!==p.dept?' ('+esc(c.forDept)+')':''}${c.kind!=='Full'?', '+esc(c.kind.toLowerCase()):''}${c.type==='Supervision'?', supervision':''}${c.assigned?', assigned':''}${c.upcoming?' <span class="meta">(coming up)</span>':''}</li>`).join('')}</ol>`;
+      return row+`<tr class="covrow"><td colspan="${cols}">${list}</td></tr>`;
+    }).join('')}</tbody></table></div>
+    <div class="actions">${btn('Save to the sheet','covsheet','','','small')}</div>
+    <p class="hint">Makes a “Covers by teacher” tab in the tracker sheet: one row per teacher with their total, then Sub 1, Sub 2… with the date and period of each cover.</p>`;
   if(!REPORT_MONTH) REPORT_MONTH=D.today.slice(0,7);
   h+=`<h2>Payroll report</h2><div class="field"><label for="pm">Month</label><input id="pm" type="month" value="${esc(REPORT_MONTH)}" data-f="month"></div>
     <div class="actions">${btn('Show report','payroll','','','primary')}${REPORT?btn('Email report to me','payrollmail'):''}</div>`;
@@ -2365,9 +2528,33 @@ function viewAdmin(){
       ${det.map(x=>`<tr><td>${fmtDate(x.date)}</td><td>${x.period}</td><td>${esc(x.coverer)}</td><td>${esc(x.forName)}${x.forDept&&x.forDept!==x.dept?' ('+esc(x.forDept)+')':''}</td><td>${esc(x.kind)}</td><td>${esc(x.type)}</td><td>${x.assigned}</td></tr>`).join('')}</tbody></table></div></details>`
       :`<div class="empty" style="margin-top:12px">No covers in ${esc(REPORT.month)}.</div>`;
   }
-  h+=`<h2>Full tally${D.since?' since '+fmtDate(D.since):''}</h2><p class="hint">Only admins see this table. Half periods count as 0.5. “Assigned” means a chair or the office picked them.</p>
-    <div class="scroll"><table><thead><tr><th>Name</th>${D.me.master?'<th>Department</th>':''}<th class="n">Teaching</th><th class="n">Supervision</th><th class="n">Assigned</th><th class="n">Tough</th><th class="n">Super</th></tr></thead><tbody>
-    ${A.tally.filter(r=>inView(r.dept)).map(r=>`<tr class="${r.email===D.me.email?'me':''}"><td>${esc(r.name)}</td>${D.me.master?`<td>${esc(r.dept||'')}</td>`:''}<td class="n">${r.teaching}</td><td class="n">${r.supervision}</td><td class="n">${r.assigned}</td><td class="n">${r.tough}</td><td class="n">${r.superTough}</td></tr>`).join('')}</tbody></table></div>`;
+  return h;
+}
+
+// Settings: "who's out" for the department (chairs), and school-wide settings (the office)
+function adminSettings(){
+  const S=D.admin.settings;
+  let h=`<h2>Who’s out, on everyone’s Home page</h2>
+    <p class="hint">When this is on, everyone in the department sees who’s out on the next school day, with their periods, on Home. Some teachers would rather their absences weren’t that visible, so it stays off unless the department agrees. Chairs and the office always see absences on the Calendar tab either way.</p>
+    <div>${S.out.filter(x=>inView(x.dept)).map(x=>`<div class="setrow"><span><b>${esc(x.dept)}</b></span>
+      <div class="seg">${[['off','Off'],['on','On']].map(([k,l])=>`<button data-a="setout" data-id="${esc(x.dept)}" data-arg="${k}" aria-pressed="${(k==='on')===x.on}">${l}</button>`).join('')}</div></div>`).join('')}</div>`;
+  const days=['Monday','Tuesday','Wednesday','Thursday','Friday'];
+  h+=`<h2>School-wide</h2>`;
+  if(S.school){
+    h+=`<p class="hint">These apply to every department.</p>
+    <div class="field"><label for="ssince">Count covers since</label><input id="ssince" type="date" value="${esc(S.since||'')}" data-f="setsince">
+      <p class="hint" style="margin:4px 0 0">The tally, thanks board and Records only count covers from this date. Set it to the first day of each semester. Blank counts everything.</p></div>
+    <div class="field"><label for="slast">Last call</label><select id="slast" data-f="setlast">${[1,2,3,4,5].map(n=>`<option value="${n}" ${S.lastCall===n?'selected':''}>${n} school day${n>1?'s':''} before</option>`).join('')}</select>
+      <p class="hint" style="margin:4px 0 0">If a period still has nobody covering or offering, free colleagues get one “still needs a sub” email this close to the day.</p></div>
+    <div class="field"><label for="sround">Weekly roundup day</label><select id="sround" data-f="setround">${days.map(d=>`<option ${S.roundupDay===d?'selected':''}>${d}</option>`).join('')}</select>
+      <p class="hint" style="margin:4px 0 0">Free colleagues get one email that day listing open periods they could cover.</p></div>
+    <p class="hint">Everything else (sender name, reply-to, email delivery) is on the Settings tab of the tracker sheet.</p>`;
+  } else {
+    h+=`<p class="hint">Set by the office, for every department.</p><ul class="outlist">
+      <li><span>Count covers since</span><b>${S.since?fmtDate(S.since):'Not set (counts everything)'}</b></li>
+      <li><span>Last call</span><b>${S.lastCall} school day${S.lastCall>1?'s':''} before</b></li>
+      <li><span>Weekly roundup day</span><b>${esc(S.roundupDay)}</b></li></ul>`;
+  }
   return h;
 }
 
@@ -2568,10 +2755,17 @@ document.addEventListener('click',e=>{
     call.quiet=true; call('adminCandidates',id).then(c=>{CANDS[id]=c;render();}).catch(e=>{delete OPENC[id];render();toast(friendly(e),true);}).finally(()=>{call.quiet=false;});return;}
   if(a==='candclose'){delete OPENC[id];render();return;}
   if(a==='retryload'){document.getElementById('view').innerHTML='<p class="hint">Loading…</p>';load();return;}
-  if(a==='tab'){TAB=id;DAYFILTER='';CLAIM=null;PICK=null;if(id==='month')MDATA=null;render();window.scrollTo(0,0);}
+  if(a==='tab'){if(id==='admin'&&TAB==='month')ATAB='needs'; TAB=id;DAYFILTER='';CLAIM=null;PICK=null;if(id==='month')MDATA=null;render();window.scrollTo(0,0);}
   else if(a==='mshift'){MONTH=shiftMonth(MONTH,Number(id));MDATA=null;MDAY='';FIX=null;render();}
   else if(a==='mday'){MDAY=MDAY===id?'':id;FIX=null;render();const v=document.getElementById('dayview');if(v&&MDAY)v.scrollIntoView({behavior:'smooth',block:'start'});}
   else if(a==='msort'){MSORT=id;render();}
+  else if(a==='atab'){ATAB=id; if(id==='records'){COVERS=null;} render();}
+  else if(a==='covopen'){COVOPEN[id]=!COVOPEN[id]; render();}
+  else if(a==='covsheet'){call('adminCoversSheet',VIEWDEPT).then(r=>toast('Saved to the “'+r.name+'” tab in the tracker sheet.'));}
+  else if(a==='setout'){
+    const on=arg==='on', x=D.admin.settings.out.find(o=>o.dept===id); if(!x||x.on===on) return;
+    call('adminSaveSetting','out',on,id).then(d=>{D=d;render();toast(on?'Who’s out now shows on Home for '+id+'.':'Who’s out no longer shows on Home for '+id+'.');});
+  }
   else if(a==='fix'){
     let s=null; Object.keys(MDATA.days).forEach(d=>MDATA.days[d].slots.forEach(x=>{if(x.id===id)s=x;}));
     if(!s) return;
@@ -2653,6 +2847,11 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('change',e=>{
   const ds=e.target.dataset||{}, f=ds.f; if(!f) return;
+  if(f==='setsince'||f==='setlast'||f==='setround'){
+    const name={setsince:'since',setlast:'lastCall',setround:'roundupDay'}[f];
+    call('adminSaveSetting',name,e.target.value).then(d=>{D=d;COVERS=null;render();toast('Saved.');}).catch(()=>render());
+    return;
+  }
   if(f==='fixwho'){ if(FIX) FIX[ds.id]=e.target.value; return; }
   if(f==='pcover'){const [i,p]=splitKey(ds.id); if(RQ.days[i].sel[p]) RQ.days[i].sel[p].cover=e.target.value;}
   else if(f==='for'){RQ.forEmail=e.target.value; RQ.days.forEach(d=>{d.sel={};}); render();}
