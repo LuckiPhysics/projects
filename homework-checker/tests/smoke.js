@@ -17,6 +17,26 @@ const zip = n => path.join(__dirname, 'out', n);
     check(/5 turned in/.test(sum) && /0 missing/.test(sum), `${z}: all matched -> ${sum.trim()}`);
     await p.close();
   }
+  // No class yet: the zip still opens and offers to start a class from it
+  { const p = await (await b.newContext()).newPage(); p.on('pageerror', e => { console.log('JS ERROR', e.message); fail++; });
+    await p.goto(page); await p.waitForSelector('#rosterDlg[open]'); await p.click('#rClose');
+    await p.setInputFiles('#zipInput', zip('normal.zip')); await p.waitForSelector('#ncDlg[open]', { timeout: 8000 });
+    await p.fill('#ncName', 'Period 1'); await p.click('#ncSave'); await p.waitForTimeout(1500);
+    const sum = (await p.textContent('.summary')).replace(/\s+/g, ' ');
+    check(/5 turned in/.test(sum) && /0 missing/.test(sum) && await p.inputValue('#period') === 'Period 1', `new class from assignment: ${sum.trim()}`);
+    await p.close(); }
+  // Class with only some students: check several and add them all at once
+  { const ctx = await b.newContext();
+    await ctx.addInitScript(() => { if (!localStorage.getItem('hc.rosters')) { localStorage.setItem('hc.rosters', JSON.stringify({ Test: ['Doe, Jane', 'Smith, Bobby'] }));
+      localStorage.setItem('hc.settings', JSON.stringify({ period: 'Test', max: 10, miss: '0', size: 300 })); } });
+    const p = await ctx.newPage(); p.on('pageerror', e => { console.log('JS ERROR', e.message); fail++; });
+    await p.goto(page); await p.setInputFiles('#zipInput', zip('normal.zip')); await p.waitForTimeout(4000);
+    const before = await p.locator('#unmList .unm-row').count();
+    await p.check('#unmAll'); await p.click('#unmAdd'); await p.waitForTimeout(1000);
+    const sum = (await p.textContent('.summary')).replace(/\s+/g, ' ');
+    const r = await p.evaluate(() => JSON.parse(localStorage.getItem('hc.rosters')).Test);
+    check(before === 3 && /5 turned in/.test(sum) && await p.isHidden('#unmPanel') && r.length === 5, `bulk add (${before} checked): ${sum.trim()} | roster ${r.join('; ')}`);
+    await ctx.close(); }
   // "Check Homework" bookmark: a FAKE OnCampus page (no real network: every request is answered locally or blocked)
   const fs = require('fs');
   const bmHref = (await (async () => { const p = await b.newPage(); await p.goto(page);
@@ -28,9 +48,10 @@ const zip = n => path.join(__dirname, 'out', n);
     await ctx.route('**', r => r.abort());
     await ctx.route('https://luckiphysics.github.io/projects/homework-checker/**', r =>
       r.fulfill({ body: fs.readFileSync(path.resolve(__dirname, '..', 'index.html')), contentType: 'text/html' }));
-    await ctx.route('https://test.myschoolapp.com/podium/DropBox/DBDownload.aspx**', r =>
-      r.fulfill({ body: fs.readFileSync(zip('backslash.zip')), contentType: 'application/octet-stream',
-        headers: { 'Content-Disposition': 'attachment; filename=Assignment_1.zip' } }));
+    await ctx.route('https://test.myschoolapp.com/podium/DropBox/DBDownload.aspx**', async r => {
+      if (how === 'location') await new Promise(res => setTimeout(res, 3500));   // a slow OnCampus: the checker tab should show progress
+      return r.fulfill({ body: fs.readFileSync(zip('backslash.zip')), contentType: 'application/octet-stream',
+        headers: { 'Content-Disposition': 'attachment; filename=Assignment_1.zip' } }); });
     const go = how === 'iframe'
       ? "var f=document.createElement('iframe');f.style.display='none';f.src='/podium/DropBox/DBDownload.aspx?aid=1&s=2&sid=3';document.body.appendChild(f)"
       : "location.href='/podium/DropBox/DBDownload.aspx?aid=1&s=2&sid=3'";
@@ -51,6 +72,9 @@ const zip = n => path.join(__dirname, 'out', n);
     const c = await popup; c.on('pageerror', e => { console.log('JS ERROR (checker)', e.message); fail++; });
     if (how === 'manual') { await p.waitForTimeout(4500); check(/Now click More/.test(await p.textContent('body')), 'manual: bookmark asks you to click it');
       await p.click('#more'); await p.click('#dl'); }
+    if (how === 'location') { await c.waitForTimeout(2500);
+      const st = await c.textContent('#dropStatus'); const vis = await c.isVisible('#dropStatus');
+      check(vis && /packing up/.test(st) && /Working… 0:0\d/.test(st), `slow OnCampus: checker tab shows progress -> ${st.replace(/\s+/g, ' ').trim()}`); }
     try { await c.waitForSelector('#work:not(.hidden)', { timeout: 15000 }); await c.waitForTimeout(3000); } catch (e) {}
     const sum = ((await c.textContent('.summary')) || '').replace(/\s+/g, ' ');
     check(/5 turned in/.test(sum) && /0 missing/.test(sum) && /Fake Lab/.test(sum), `bookmark (${how}): ${sum.trim()}`);

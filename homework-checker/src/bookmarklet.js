@@ -34,11 +34,20 @@
   x.style.cssText = 'float:right;margin-left:10px;cursor:pointer;font-size:18px;line-height:1;color:#888';
   box.appendChild(x); box.appendChild(msg); box.appendChild(btn);
   document.body.appendChild(box);
-  function say(t) { msg.textContent = t; }
+  msg.style.whiteSpace = 'pre-line';
+  // Status shows here AND on the Homework Checker tab (that's the tab you're looking at while it works)
+  var lastStatus = '';
+  function say(t) { msg.textContent = t; lastStatus = t; tell(t); }
+  function tell(t) {
+    if (!w || !ready || sent) return;
+    try { w.postMessage({ type: 'hc-status', text: t }, ORIGIN); } catch (e) {}
+  }
+  var tick;
+  function clock(t0) { var s = Math.round((Date.now() - t0) / 1000); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }
   var boxTimer;
   function finish(t, ms) { say(t); clearTimeout(boxTimer); boxTimer = setTimeout(close, ms || 4000); }
-  function close() { stopHooks(); window.removeEventListener('message', onMsg); box.remove(); window.__hcRunning = false; }
-  x.onclick = close;
+  function close() { clearInterval(tick); stopHooks(); window.removeEventListener('message', onMsg); box.remove(); window.__hcRunning = false; }
+  x.onclick = function () { if (!sent) tell('Stopped on the OnCampus tab. Click the bookmark there to try again.'); close(); };
 
   // ---- open the checker tab now, while the click still counts as "you clicked" (avoids the pop-up blocker) ----
   var url = CHECKER + '?oncampus=' + Date.now();
@@ -53,6 +62,7 @@
     if (w && e.source !== w) return;
     if (!w) w = e.source;
     ready = true;
+    tell(lastStatus);
     send();
   }
   window.addEventListener('message', onMsg);
@@ -153,15 +163,20 @@
   })();
   function waitOrAsk() {
     if (caught) return;
-    say('Now click More ▸ Download all files on this page. The files will go to Homework Checker instead of your Downloads folder.');
+    say('Now click More ▸ Download all files on the OnCampus page. The files will go to Homework Checker instead of your Downloads folder.');
     boxTimer = setTimeout(function () { if (!caught) finish('Stopped waiting. Click the bookmark again to retry.', 5000); }, 120000);
   }
 
   // ---- fetch the zip with your OnCampus sign-in ----
   function fetchZip(u) {
     clearTimeout(boxTimer);
-    say('Downloading the files into your browser…');
+    // OnCampus builds the zip before it sends anything, which can take a while for a big assignment
+    var t0 = Date.now();
+    function packing() { say('OnCampus is packing up the files… ' + clock(t0) + '\nBig assignments can take a minute or two. It’s still working.'); }
+    packing();
+    tick = setInterval(packing, 1000);
     realFetch.call(window, u, { credentials: 'include' }).then(function (r) {
+      clearInterval(tick);
       if (!r.ok) throw new Error('OnCampus said ' + r.status);
       var total = +r.headers.get('Content-Length') || 0;
       if (!r.body || !r.body.getReader) return r.blob();
@@ -184,6 +199,7 @@
         if (!sent) { btn.style.display = 'inline-block'; say('Homework Checker didn’t answer. Click below to open it again.'); }
       }, 15000);
     }).catch(function (err) {
+      clearInterval(tick);
       finish('Could not get the files: ' + err.message + '. Use Download all files instead.', 10000);
     });
   }

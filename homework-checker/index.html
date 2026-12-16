@@ -125,11 +125,21 @@ section.panel h2{font-size:15px;margin:0 0 10px}
 .unm-thumb img,.unm-thumb canvas{max-width:100%;max-height:100%}
 .unm-thumb .ph{font-size:10px;padding:2px}
 .unm-info{min-width:200px;flex:1}
+.unm-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:8px 10px;margin:4px 0 6px;background:#f7f5f1;border:1px solid var(--line);border-radius:8px;position:sticky;top:0;z-index:2}
+.unm-bar label{display:flex;gap:6px;align-items:center;cursor:pointer}
+.unm-pick{width:20px;height:20px;cursor:pointer;accent-color:var(--maroon)}
+.unm-row.picked{background:#fbf6f6}
+#unmNew{padding:10px 12px;margin:4px 0 8px;border:1px solid #e8d9a8;background:#fdf8e8;border-radius:8px}
 .unm-row code{background:#f3f1ee;padding:2px 6px;border-radius:4px}
 #out{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start}
 #outList{font:13px/1.5 ui-monospace,Consolas,monospace;border:1px solid var(--line);border-radius:6px;padding:6px 10px;max-height:320px;overflow:auto;min-width:260px;margin:0}
 .hint{color:var(--muted);font-size:13px;margin:6px 0 0}
 .hidden{display:none!important}
+#dropStatus{margin:14px auto 0;max-width:520px;padding:10px 14px;border:1px solid #e3d6d8;border-radius:10px;background:#fbf6f6;color:var(--ink);font-size:15px;white-space:pre-line;text-align:left;display:flex;gap:10px;align-items:flex-start}
+#dropStatus .spin{flex:none;width:16px;height:16px;margin-top:2px;border:3px solid #e3d6d8;border-top-color:var(--maroon);border-radius:50%;animation:spin 1s linear infinite}
+#dropStatus.err .spin{display:none}
+#dropTime{color:var(--muted);font-size:13px;display:block;margin-top:2px}
+@keyframes spin{to{transform:rotate(360deg)}}
 dialog{border:none;border-radius:12px;padding:18px;width:min(560px,94vw);box-shadow:0 20px 60px rgba(0,0,0,.3)}
 dialog::backdrop{background:rgba(0,0,0,.4)}
 dialog textarea{width:100%;height:280px;font:13px/1.4 ui-monospace,Consolas,monospace;padding:8px;border:1px solid var(--line);border-radius:6px}
@@ -163,6 +173,7 @@ footer a{color:var(--maroon)}
   <div id="drop">
     <strong>Drop the OnCampus “Download all files” zip here</strong><br>or click to choose it.
     <div class="hint">Everything stays on this computer. Files are opened in your browser and are never uploaded.</div>
+    <div id="dropStatus" class="hidden"><span class="spin"></span><div><span id="dropMsg"></span><span id="dropTime"></span></div></div>
     <input type="file" id="zipInput" accept=".zip" class="hidden">
   </div>
 
@@ -184,8 +195,16 @@ footer a{color:var(--maroon)}
 
     <section class="panel hidden" id="unmPanel">
       <h2>Files that didn’t match a name on the roster</h2>
+      <div id="unmNew" class="hidden"><span id="unmNewMsg"></span> <button class="primary" id="unmNewBtn">Start a new class from this assignment…</button></div>
+      <div class="unm-bar">
+        <label><input type="checkbox" class="unm-pick" id="unmAll"> Select all</label>
+        <span class="hint" style="margin:0" id="unmCount"></span>
+        <span style="flex:1"></span>
+        <button class="primary" id="unmAdd" disabled>Add checked students to this class</button>
+        <button id="unmIgnore" disabled>Ignore checked</button>
+      </div>
       <div id="unmList"></div>
-      <p class="hint">Pick the student for each one. The page remembers the OnCampus number, so it will match automatically next time.</p>
+      <p class="hint">Check new students and click <b>Add checked students to this class</b> (each is added under the name OnCampus uses, in alphabetical order), or pick the student for one row. The page remembers the OnCampus number, so it will match automatically next time.</p>
     </section>
 
     <div class="grid" id="grid"></div>
@@ -209,7 +228,7 @@ footer a{color:var(--maroon)}
 <dialog id="bmDlg">
   <h2 style="margin-top:0;font-size:17px">Open homework straight from OnCampus</h2>
   <p>Drag this button up to your bookmarks bar:</p>
-  <p style="text-align:center"><a class="bmlink" id="bmLink" href="javascript:%2F%2F%20%22Check%20Homework%22%20bookmark.%20Runs%20on%20an%20OnCampus%20assignment-grading%20page.%0A%2F%2F%20build.js%20turns%20this%20file%20into%20a%20javascript%3A%20link%20inside%20index.html%20(the%20%22OnCampus%20bookmark%22%20dialog).%0A%2F%2F%0A%2F%2F%20What%20it%20does%3A%0A%2F%2F%20%201.%20Opens%20Homework%20Checker%20(the%20GitHub%20Pages%20copy)%20in%20a%20tab%20called%20%22hwchecker%22.%0A%2F%2F%20%202.%20Clicks%20More%20%3E%20Download%20all%20files%20for%20you%2C%20but%20catches%20the%20download%20instead%20of%20saving%20it.%0A%2F%2F%20%20%20%20%20(If%20it%20can%27t%20find%20the%20menu%2C%20it%20asks%20you%20to%20click%20it%20yourself.)%0A%2F%2F%20%203.%20Fetches%20that%20zip%20with%20your%20OnCampus%20sign-in%20and%20hands%20it%20to%20the%20Homework%20Checker%20tab%20with%0A%2F%2F%20%20%20%20%20postMessage.%20The%20files%20go%20straight%20from%20one%20tab%20to%20the%20other%20in%20your%20browser%20and%20are%20never%20uploaded.%0A(function%20()%20%7B%0A%20%20var%20CHECKER%20%3D%20%27https%3A%2F%2Fluckiphysics.github.io%2Fprojects%2Fhomework-checker%2F%27%3B%0A%20%20var%20ORIGIN%20%3D%20%27https%3A%2F%2Fluckiphysics.github.io%27%3B%0A%20%20var%20MATCH%20%3D%20%2FDBDownload%5C.aspx%2Fi%3B%0A%0A%20%20if%20(!%2F(%5E%7C%5C.)myschoolapp%5C.com%24%2Fi.test(location.hostname))%20%7B%0A%20%20%20%20alert(%27Open%20the%20assignment%20in%20OnCampus%20first%20(the%20page%20with%20%22Download%20all%20files%22)%2C%20then%20click%20this%20bookmark.%27)%3B%0A%20%20%20%20return%3B%0A%20%20%7D%0A%20%20if%20(window.__hcRunning)%20return%3B%0A%20%20window.__hcRunning%20%3D%20true%3B%0A%0A%20%20%2F%2F%20----%20little%20status%20box%20in%20the%20corner%20of%20the%20OnCampus%20page%20----%0A%20%20var%20box%20%3D%20document.createElement(%27div%27)%3B%0A%20%20box.style.cssText%20%3D%20%27position%3Afixed%3Btop%3A12px%3Bright%3A12px%3Bz-index%3A2147483647%3Bbackground%3A%23fff%3Bcolor%3A%23222%3B%27%20%2B%0A%20%20%20%20%27border%3A2px%20solid%20%237a1f2b%3Bborder-radius%3A10px%3Bpadding%3A12px%2014px%3Bfont%3A14px%2F1.4%20system-ui%2Csans-serif%3B%27%20%2B%0A%20%20%20%20%27box-shadow%3A0%206px%2024px%20rgba(0%2C0%2C0%2C.25)%3Bmax-width%3A340px%27%3B%0A%20%20var%20msg%20%3D%20document.createElement(%27div%27)%3B%0A%20%20var%20btn%20%3D%20document.createElement(%27button%27)%3B%0A%20%20btn.textContent%20%3D%20%27Open%20Homework%20Checker%27%3B%0A%20%20btn.style.cssText%20%3D%20%27display%3Anone%3Bmargin-top%3A8px%3Bpadding%3A6px%2010px%3Bborder%3A1px%20solid%20%237a1f2b%3Bborder-radius%3A6px%3Bbackground%3A%237a1f2b%3Bcolor%3A%23fff%3Bcursor%3Apointer%3Bfont%3Ainherit%27%3B%0A%20%20var%20x%20%3D%20document.createElement(%27span%27)%3B%0A%20%20x.textContent%20%3D%20%27%C3%97%27%3B%0A%20%20x.title%20%3D%20%27Close%27%3B%0A%20%20x.style.cssText%20%3D%20%27float%3Aright%3Bmargin-left%3A10px%3Bcursor%3Apointer%3Bfont-size%3A18px%3Bline-height%3A1%3Bcolor%3A%23888%27%3B%0A%20%20box.appendChild(x)%3B%20box.appendChild(msg)%3B%20box.appendChild(btn)%3B%0A%20%20document.body.appendChild(box)%3B%0A%20%20function%20say(t)%20%7B%20msg.textContent%20%3D%20t%3B%20%7D%0A%20%20var%20boxTimer%3B%0A%20%20function%20finish(t%2C%20ms)%20%7B%20say(t)%3B%20clearTimeout(boxTimer)%3B%20boxTimer%20%3D%20setTimeout(close%2C%20ms%20%7C%7C%204000)%3B%20%7D%0A%20%20function%20close()%20%7B%20stopHooks()%3B%20window.removeEventListener(%27message%27%2C%20onMsg)%3B%20box.remove()%3B%20window.__hcRunning%20%3D%20false%3B%20%7D%0A%20%20x.onclick%20%3D%20close%3B%0A%0A%20%20%2F%2F%20----%20open%20the%20checker%20tab%20now%2C%20while%20the%20click%20still%20counts%20as%20%22you%20clicked%22%20(avoids%20the%20pop-up%20blocker)%20----%0A%20%20var%20url%20%3D%20CHECKER%20%2B%20%27%3Foncampus%3D%27%20%2B%20Date.now()%3B%0A%20%20var%20w%20%3D%20null%2C%20ready%20%3D%20false%2C%20zip%20%3D%20null%2C%20sent%20%3D%20false%2C%20name%20%3D%20assignmentName()%3B%0A%20%20function%20openChecker()%20%7B%20w%20%3D%20window.open(url%2C%20%27hwchecker%27)%3B%20return%20w%3B%20%7D%0A%20%20openChecker()%3B%0A%20%20btn.onclick%20%3D%20function%20()%20%7B%20btn.style.display%20%3D%20%27none%27%3B%20ready%20%3D%20false%3B%20openChecker()%3B%20%7D%3B%0A%20%20if%20(!w)%20%7B%20btn.style.display%20%3D%20%27inline-block%27%3B%20%7D%0A%0A%20%20function%20onMsg(e)%20%7B%0A%20%20%20%20if%20(e.origin%20!%3D%3D%20ORIGIN%20%7C%7C%20!e.data%20%7C%7C%20e.data.type%20!%3D%3D%20%27hc-ready%27)%20return%3B%0A%20%20%20%20if%20(w%20%26%26%20e.source%20!%3D%3D%20w)%20return%3B%0A%20%20%20%20if%20(!w)%20w%20%3D%20e.source%3B%0A%20%20%20%20ready%20%3D%20true%3B%0A%20%20%20%20send()%3B%0A%20%20%7D%0A%20%20window.addEventListener(%27message%27%2C%20onMsg)%3B%0A%0A%20%20function%20send()%20%7B%0A%20%20%20%20if%20(!ready%20%7C%7C%20!zip%20%7C%7C%20sent%20%7C%7C%20!w)%20return%3B%0A%20%20%20%20sent%20%3D%20true%3B%0A%20%20%20%20try%20%7B%0A%20%20%20%20%20%20w.postMessage(%7B%20type%3A%20%27hc-zip%27%2C%20name%3A%20name%2C%20blob%3A%20zip%20%7D%2C%20ORIGIN)%3B%0A%20%20%20%20%20%20finish(%27Sent%20to%20Homework%20Checker.%20Switch%20to%20that%20tab.%27)%3B%0A%20%20%20%20%7D%20catch%20(err)%20%7B%0A%20%20%20%20%20%20sent%20%3D%20false%3B%0A%20%20%20%20%20%20finish(%27Could%20not%20send%20the%20files%20to%20Homework%20Checker%20(%27%20%2B%20err.message%20%2B%20%27).%20Use%20Download%20all%20files%20instead.%27%2C%2010000)%3B%0A%20%20%20%20%7D%0A%20%20%7D%0A%0A%20%20function%20assignmentName()%20%7B%0A%20%20%20%20var%20h%20%3D%20document.querySelector(%27h1%2C%20h2%2C%20.bb-page-heading%27)%3B%0A%20%20%20%20var%20t%20%3D%20(h%20%26%26%20h.textContent%20%7C%7C%20document.title%20%7C%7C%20%27%27).replace(%2F%5Cs%2B%2Fg%2C%20%27%20%27).replace(%2F%5E.*Assignments%5Cs*%3E%5Cs*%2Fi%2C%20%27%27).trim()%3B%0A%20%20%20%20return%20(t%20%7C%7C%20%27Assignment%27).slice(0%2C%20120)%3B%0A%20%20%7D%0A%0A%20%20%2F%2F%20----%20catch%20the%20%22Download%20all%20files%22%20request%20instead%20of%20letting%20it%20save%20a%20file%20----%0A%20%20var%20undo%20%3D%20%5B%5D%3B%0A%20%20function%20stopHooks()%20%7B%20while%20(undo.length)%20%7B%20try%20%7B%20undo.pop()()%3B%20%7D%20catch%20(e)%20%7B%7D%20%7D%20%7D%0A%20%20var%20caught%20%3D%20false%3B%0A%20%20function%20got(u)%20%7B%0A%20%20%20%20if%20(caught)%20return%3B%0A%20%20%20%20caught%20%3D%20true%3B%0A%20%20%20%20stopHooks()%3B%0A%20%20%20%20fetchZip(new%20URL(u%2C%20location.href).href)%3B%0A%20%20%7D%0A%20%20%2F%2F%20a)%20page%20navigates%20to%20the%20download%20(location.href%20%3D%20...%2C%20link%20click%2C%20form%20submit)%0A%20%20if%20(window.navigation%20%26%26%20navigation.addEventListener)%20%7B%0A%20%20%20%20var%20nav%20%3D%20function%20(e)%20%7B%0A%20%20%20%20%20%20if%20(e.destination%20%26%26%20MATCH.test(e.destination.url))%20%7B%20if%20(e.cancelable)%20e.preventDefault()%3B%20got(e.destination.url)%3B%20%7D%0A%20%20%20%20%7D%3B%0A%20%20%20%20navigation.addEventListener(%27navigate%27%2C%20nav)%3B%0A%20%20%20%20undo.push(function%20()%20%7B%20navigation.removeEventListener(%27navigate%27%2C%20nav)%3B%20%7D)%3B%0A%20%20%7D%0A%20%20%2F%2F%20b)%20page%20opens%20the%20download%20in%20a%20new%20window%0A%20%20var%20realOpen%20%3D%20window.open%3B%0A%20%20window.open%20%3D%20function%20(u)%20%7B%0A%20%20%20%20if%20(u%20%26%26%20MATCH.test(String(u)))%20%7B%20got(String(u))%3B%20return%20null%3B%20%7D%0A%20%20%20%20return%20realOpen.apply(window%2C%20arguments)%3B%0A%20%20%7D%3B%0A%20%20undo.push(function%20()%20%7B%20window.open%20%3D%20realOpen%3B%20%7D)%3B%0A%20%20%2F%2F%20c)%20page%20loads%20the%20download%20in%20a%20hidden%20iframe%0A%20%20var%20mo%20%3D%20new%20MutationObserver(function%20(list)%20%7B%0A%20%20%20%20list.forEach(function%20(m)%20%7B%0A%20%20%20%20%20%20var%20nodes%20%3D%20m.type%20%3D%3D%3D%20%27attributes%27%20%3F%20%5Bm.target%5D%20%3A%20Array.prototype.slice.call(m.addedNodes)%3B%0A%20%20%20%20%20%20nodes.forEach(function%20(n)%20%7B%0A%20%20%20%20%20%20%20%20if%20(n.tagName%20%3D%3D%3D%20%27IFRAME%27%20%26%26%20n.src%20%26%26%20MATCH.test(n.src))%20%7B%20var%20s%20%3D%20n.src%3B%20n.remove()%3B%20got(s)%3B%20%7D%0A%20%20%20%20%20%20%7D)%3B%0A%20%20%20%20%7D)%3B%0A%20%20%7D)%3B%0A%20%20mo.observe(document.documentElement%2C%20%7B%20childList%3A%20true%2C%20subtree%3A%20true%2C%20attributes%3A%20true%2C%20attributeFilter%3A%20%5B%27src%27%5D%20%7D)%3B%0A%20%20undo.push(function%20()%20%7B%20mo.disconnect()%3B%20%7D)%3B%0A%20%20%2F%2F%20d)%20page%20requests%20it%20with%20fetch%20%2F%20XMLHttpRequest%0A%20%20var%20realXhrOpen%20%3D%20XMLHttpRequest.prototype.open%3B%0A%20%20XMLHttpRequest.prototype.open%20%3D%20function%20(m%2C%20u)%20%7B%0A%20%20%20%20if%20(u%20%26%26%20MATCH.test(String(u)))%20got(String(u))%3B%0A%20%20%20%20return%20realXhrOpen.apply(this%2C%20arguments)%3B%0A%20%20%7D%3B%0A%20%20undo.push(function%20()%20%7B%20XMLHttpRequest.prototype.open%20%3D%20realXhrOpen%3B%20%7D)%3B%0A%20%20var%20realFetch%20%3D%20window.fetch%3B%0A%20%20window.fetch%20%3D%20function%20(r)%20%7B%0A%20%20%20%20var%20u%20%3D%20typeof%20r%20%3D%3D%3D%20%27string%27%20%3F%20r%20%3A%20r%20%26%26%20r.url%3B%0A%20%20%20%20if%20(u%20%26%26%20MATCH.test(u))%20got(u)%3B%0A%20%20%20%20return%20realFetch.apply(window%2C%20arguments)%3B%0A%20%20%7D%3B%0A%20%20undo.push(function%20()%20%7B%20window.fetch%20%3D%20realFetch%3B%20%7D)%3B%0A%0A%20%20%2F%2F%20----%20click%20More%20%3E%20Download%20all%20files%20----%0A%20%20function%20textOf(el)%20%7B%20return%20(el.textContent%20%7C%7C%20%27%27).replace(%2F%5B%5EA-Za-z%20%5D%2Fg%2C%20%27%20%27).replace(%2F%5Cs%2B%2Fg%2C%20%27%20%27).trim()%3B%20%7D%0A%20%20function%20visible(el)%20%7B%20return%20!!(el.offsetWidth%20%7C%7C%20el.offsetHeight%20%7C%7C%20el.getClientRects().length)%3B%20%7D%0A%20%20function%20findByText(re%2C%20sel)%20%7B%0A%20%20%20%20var%20els%20%3D%20document.querySelectorAll(sel)%2C%20best%20%3D%20null%3B%0A%20%20%20%20for%20(var%20i%20%3D%200%3B%20i%20%3C%20els.length%3B%20i%2B%2B)%20%7B%0A%20%20%20%20%20%20if%20(re.test(textOf(els%5Bi%5D))%20%26%26%20visible(els%5Bi%5D))%20best%20%3D%20els%5Bi%5D%3B%20%20%20%2F%2F%20last%20match%20%3D%20deepest%2Fmost%20recent%20menu%0A%20%20%20%20%7D%0A%20%20%20%20return%20best%3B%0A%20%20%7D%0A%20%20var%20DL%20%3D%20%2F%5EDownload%20all%20files%24%2Fi%3B%0A%20%20say(%27Getting%20the%20files%20from%20OnCampus%E2%80%A6%27)%3B%0A%20%20var%20item%20%3D%20findByText(DL%2C%20%27a%2C%20button%2C%20li%2C%20%5Brole%3Dmenuitem%5D%27)%3B%0A%20%20if%20(!item)%20%7B%0A%20%20%20%20var%20more%20%3D%20findByText(%2F%5EMore%24%2Fi%2C%20%27button%2C%20a%2C%20%5Brole%3Dbutton%5D%27)%3B%0A%20%20%20%20if%20(more)%20more.click()%3B%0A%20%20%7D%0A%20%20var%20tries%20%3D%200%3B%0A%20%20(function%20clickItem()%20%7B%0A%20%20%20%20if%20(caught)%20return%3B%0A%20%20%20%20item%20%3D%20item%20%7C%7C%20findByText(DL%2C%20%27a%2C%20button%2C%20li%2C%20%5Brole%3Dmenuitem%5D%27)%3B%0A%20%20%20%20if%20(item)%20%7B%20item.click()%3B%20setTimeout(waitOrAsk%2C%201500)%3B%20return%3B%20%7D%0A%20%20%20%20if%20(%2B%2Btries%20%3C%2015)%20return%20setTimeout(clickItem%2C%20200)%3B%0A%20%20%20%20waitOrAsk()%3B%0A%20%20%7D)()%3B%0A%20%20function%20waitOrAsk()%20%7B%0A%20%20%20%20if%20(caught)%20return%3B%0A%20%20%20%20say(%27Now%20click%20More%20%E2%96%B8%20Download%20all%20files%20on%20this%20page.%20The%20files%20will%20go%20to%20Homework%20Checker%20instead%20of%20your%20Downloads%20folder.%27)%3B%0A%20%20%20%20boxTimer%20%3D%20setTimeout(function%20()%20%7B%20if%20(!caught)%20finish(%27Stopped%20waiting.%20Click%20the%20bookmark%20again%20to%20retry.%27%2C%205000)%3B%20%7D%2C%20120000)%3B%0A%20%20%7D%0A%0A%20%20%2F%2F%20----%20fetch%20the%20zip%20with%20your%20OnCampus%20sign-in%20----%0A%20%20function%20fetchZip(u)%20%7B%0A%20%20%20%20clearTimeout(boxTimer)%3B%0A%20%20%20%20say(%27Downloading%20the%20files%20into%20your%20browser%E2%80%A6%27)%3B%0A%20%20%20%20realFetch.call(window%2C%20u%2C%20%7B%20credentials%3A%20%27include%27%20%7D).then(function%20(r)%20%7B%0A%20%20%20%20%20%20if%20(!r.ok)%20throw%20new%20Error(%27OnCampus%20said%20%27%20%2B%20r.status)%3B%0A%20%20%20%20%20%20var%20total%20%3D%20%2Br.headers.get(%27Content-Length%27)%20%7C%7C%200%3B%0A%20%20%20%20%20%20if%20(!r.body%20%7C%7C%20!r.body.getReader)%20return%20r.blob()%3B%0A%20%20%20%20%20%20var%20reader%20%3D%20r.body.getReader()%2C%20parts%20%3D%20%5B%5D%2C%20n%20%3D%200%3B%0A%20%20%20%20%20%20return%20(function%20pump()%20%7B%0A%20%20%20%20%20%20%20%20return%20reader.read().then(function%20(res)%20%7B%0A%20%20%20%20%20%20%20%20%20%20if%20(res.done)%20return%20new%20Blob(parts%2C%20%7B%20type%3A%20%27application%2Fzip%27%20%7D)%3B%0A%20%20%20%20%20%20%20%20%20%20parts.push(res.value)%3B%20n%20%2B%3D%20res.value.length%3B%0A%20%20%20%20%20%20%20%20%20%20say(%27Downloading%20the%20files%20into%20your%20browser%E2%80%A6%20%27%20%2B%20(n%20%2F%201e6).toFixed(1)%20%2B%0A%20%20%20%20%20%20%20%20%20%20%20%20(total%20%3F%20%27%20of%20%27%20%2B%20(total%20%2F%201e6).toFixed(1)%20%3A%20%27%27)%20%2B%20%27%20MB%27)%3B%0A%20%20%20%20%20%20%20%20%20%20return%20pump()%3B%0A%20%20%20%20%20%20%20%20%7D)%3B%0A%20%20%20%20%20%20%7D)()%3B%0A%20%20%20%20%7D).then(function%20(b)%20%7B%0A%20%20%20%20%20%20zip%20%3D%20b%3B%0A%20%20%20%20%20%20if%20(!w%20%7C%7C%20w.closed)%20%7B%20btn.style.display%20%3D%20%27inline-block%27%3B%20say(%27Files%20ready.%20Click%20below%20to%20open%20Homework%20Checker.%27)%3B%20return%3B%20%7D%0A%20%20%20%20%20%20say(%27Files%20ready.%20Waiting%20for%20Homework%20Checker%20to%20open%E2%80%A6%27)%3B%0A%20%20%20%20%20%20send()%3B%0A%20%20%20%20%20%20setTimeout(function%20()%20%7B%0A%20%20%20%20%20%20%20%20if%20(!sent)%20%7B%20btn.style.display%20%3D%20%27inline-block%27%3B%20say(%27Homework%20Checker%20didn%E2%80%99t%20answer.%20Click%20below%20to%20open%20it%20again.%27)%3B%20%7D%0A%20%20%20%20%20%20%7D%2C%2015000)%3B%0A%20%20%20%20%7D).catch(function%20(err)%20%7B%0A%20%20%20%20%20%20finish(%27Could%20not%20get%20the%20files%3A%20%27%20%2B%20err.message%20%2B%20%27.%20Use%20Download%20all%20files%20instead.%27%2C%2010000)%3B%0A%20%20%20%20%7D)%3B%0A%20%20%7D%0A%7D)()%3B%0A" onclick="toast('Drag it to your bookmarks bar instead of clicking it');return false">Check Homework</a></p>
+  <p style="text-align:center"><a class="bmlink" id="bmLink" href="javascript:%2F%2F%20%22Check%20Homework%22%20bookmark.%20Runs%20on%20an%20OnCampus%20assignment-grading%20page.%0A%2F%2F%20build.js%20turns%20this%20file%20into%20a%20javascript%3A%20link%20inside%20index.html%20(the%20%22OnCampus%20bookmark%22%20dialog).%0A%2F%2F%0A%2F%2F%20What%20it%20does%3A%0A%2F%2F%20%201.%20Opens%20Homework%20Checker%20(the%20GitHub%20Pages%20copy)%20in%20a%20tab%20called%20%22hwchecker%22.%0A%2F%2F%20%202.%20Clicks%20More%20%3E%20Download%20all%20files%20for%20you%2C%20but%20catches%20the%20download%20instead%20of%20saving%20it.%0A%2F%2F%20%20%20%20%20(If%20it%20can%27t%20find%20the%20menu%2C%20it%20asks%20you%20to%20click%20it%20yourself.)%0A%2F%2F%20%203.%20Fetches%20that%20zip%20with%20your%20OnCampus%20sign-in%20and%20hands%20it%20to%20the%20Homework%20Checker%20tab%20with%0A%2F%2F%20%20%20%20%20postMessage.%20The%20files%20go%20straight%20from%20one%20tab%20to%20the%20other%20in%20your%20browser%20and%20are%20never%20uploaded.%0A(function%20()%20%7B%0A%20%20var%20CHECKER%20%3D%20%27https%3A%2F%2Fluckiphysics.github.io%2Fprojects%2Fhomework-checker%2F%27%3B%0A%20%20var%20ORIGIN%20%3D%20%27https%3A%2F%2Fluckiphysics.github.io%27%3B%0A%20%20var%20MATCH%20%3D%20%2FDBDownload%5C.aspx%2Fi%3B%0A%0A%20%20if%20(!%2F(%5E%7C%5C.)myschoolapp%5C.com%24%2Fi.test(location.hostname))%20%7B%0A%20%20%20%20alert(%27Open%20the%20assignment%20in%20OnCampus%20first%20(the%20page%20with%20%22Download%20all%20files%22)%2C%20then%20click%20this%20bookmark.%27)%3B%0A%20%20%20%20return%3B%0A%20%20%7D%0A%20%20if%20(window.__hcRunning)%20return%3B%0A%20%20window.__hcRunning%20%3D%20true%3B%0A%0A%20%20%2F%2F%20----%20little%20status%20box%20in%20the%20corner%20of%20the%20OnCampus%20page%20----%0A%20%20var%20box%20%3D%20document.createElement(%27div%27)%3B%0A%20%20box.style.cssText%20%3D%20%27position%3Afixed%3Btop%3A12px%3Bright%3A12px%3Bz-index%3A2147483647%3Bbackground%3A%23fff%3Bcolor%3A%23222%3B%27%20%2B%0A%20%20%20%20%27border%3A2px%20solid%20%237a1f2b%3Bborder-radius%3A10px%3Bpadding%3A12px%2014px%3Bfont%3A14px%2F1.4%20system-ui%2Csans-serif%3B%27%20%2B%0A%20%20%20%20%27box-shadow%3A0%206px%2024px%20rgba(0%2C0%2C0%2C.25)%3Bmax-width%3A340px%27%3B%0A%20%20var%20msg%20%3D%20document.createElement(%27div%27)%3B%0A%20%20var%20btn%20%3D%20document.createElement(%27button%27)%3B%0A%20%20btn.textContent%20%3D%20%27Open%20Homework%20Checker%27%3B%0A%20%20btn.style.cssText%20%3D%20%27display%3Anone%3Bmargin-top%3A8px%3Bpadding%3A6px%2010px%3Bborder%3A1px%20solid%20%237a1f2b%3Bborder-radius%3A6px%3Bbackground%3A%237a1f2b%3Bcolor%3A%23fff%3Bcursor%3Apointer%3Bfont%3Ainherit%27%3B%0A%20%20var%20x%20%3D%20document.createElement(%27span%27)%3B%0A%20%20x.textContent%20%3D%20%27%C3%97%27%3B%0A%20%20x.title%20%3D%20%27Close%27%3B%0A%20%20x.style.cssText%20%3D%20%27float%3Aright%3Bmargin-left%3A10px%3Bcursor%3Apointer%3Bfont-size%3A18px%3Bline-height%3A1%3Bcolor%3A%23888%27%3B%0A%20%20box.appendChild(x)%3B%20box.appendChild(msg)%3B%20box.appendChild(btn)%3B%0A%20%20document.body.appendChild(box)%3B%0A%20%20msg.style.whiteSpace%20%3D%20%27pre-line%27%3B%0A%20%20%2F%2F%20Status%20shows%20here%20AND%20on%20the%20Homework%20Checker%20tab%20(that%27s%20the%20tab%20you%27re%20looking%20at%20while%20it%20works)%0A%20%20var%20lastStatus%20%3D%20%27%27%3B%0A%20%20function%20say(t)%20%7B%20msg.textContent%20%3D%20t%3B%20lastStatus%20%3D%20t%3B%20tell(t)%3B%20%7D%0A%20%20function%20tell(t)%20%7B%0A%20%20%20%20if%20(!w%20%7C%7C%20!ready%20%7C%7C%20sent)%20return%3B%0A%20%20%20%20try%20%7B%20w.postMessage(%7B%20type%3A%20%27hc-status%27%2C%20text%3A%20t%20%7D%2C%20ORIGIN)%3B%20%7D%20catch%20(e)%20%7B%7D%0A%20%20%7D%0A%20%20var%20tick%3B%0A%20%20function%20clock(t0)%20%7B%20var%20s%20%3D%20Math.round((Date.now()%20-%20t0)%20%2F%201000)%3B%20return%20Math.floor(s%20%2F%2060)%20%2B%20%27%3A%27%20%2B%20(%270%27%20%2B%20s%20%25%2060).slice(-2)%3B%20%7D%0A%20%20var%20boxTimer%3B%0A%20%20function%20finish(t%2C%20ms)%20%7B%20say(t)%3B%20clearTimeout(boxTimer)%3B%20boxTimer%20%3D%20setTimeout(close%2C%20ms%20%7C%7C%204000)%3B%20%7D%0A%20%20function%20close()%20%7B%20clearInterval(tick)%3B%20stopHooks()%3B%20window.removeEventListener(%27message%27%2C%20onMsg)%3B%20box.remove()%3B%20window.__hcRunning%20%3D%20false%3B%20%7D%0A%20%20x.onclick%20%3D%20function%20()%20%7B%20if%20(!sent)%20tell(%27Stopped%20on%20the%20OnCampus%20tab.%20Click%20the%20bookmark%20there%20to%20try%20again.%27)%3B%20close()%3B%20%7D%3B%0A%0A%20%20%2F%2F%20----%20open%20the%20checker%20tab%20now%2C%20while%20the%20click%20still%20counts%20as%20%22you%20clicked%22%20(avoids%20the%20pop-up%20blocker)%20----%0A%20%20var%20url%20%3D%20CHECKER%20%2B%20%27%3Foncampus%3D%27%20%2B%20Date.now()%3B%0A%20%20var%20w%20%3D%20null%2C%20ready%20%3D%20false%2C%20zip%20%3D%20null%2C%20sent%20%3D%20false%2C%20name%20%3D%20assignmentName()%3B%0A%20%20function%20openChecker()%20%7B%20w%20%3D%20window.open(url%2C%20%27hwchecker%27)%3B%20return%20w%3B%20%7D%0A%20%20openChecker()%3B%0A%20%20btn.onclick%20%3D%20function%20()%20%7B%20btn.style.display%20%3D%20%27none%27%3B%20ready%20%3D%20false%3B%20openChecker()%3B%20%7D%3B%0A%20%20if%20(!w)%20%7B%20btn.style.display%20%3D%20%27inline-block%27%3B%20%7D%0A%0A%20%20function%20onMsg(e)%20%7B%0A%20%20%20%20if%20(e.origin%20!%3D%3D%20ORIGIN%20%7C%7C%20!e.data%20%7C%7C%20e.data.type%20!%3D%3D%20%27hc-ready%27)%20return%3B%0A%20%20%20%20if%20(w%20%26%26%20e.source%20!%3D%3D%20w)%20return%3B%0A%20%20%20%20if%20(!w)%20w%20%3D%20e.source%3B%0A%20%20%20%20ready%20%3D%20true%3B%0A%20%20%20%20tell(lastStatus)%3B%0A%20%20%20%20send()%3B%0A%20%20%7D%0A%20%20window.addEventListener(%27message%27%2C%20onMsg)%3B%0A%0A%20%20function%20send()%20%7B%0A%20%20%20%20if%20(!ready%20%7C%7C%20!zip%20%7C%7C%20sent%20%7C%7C%20!w)%20return%3B%0A%20%20%20%20sent%20%3D%20true%3B%0A%20%20%20%20try%20%7B%0A%20%20%20%20%20%20w.postMessage(%7B%20type%3A%20%27hc-zip%27%2C%20name%3A%20name%2C%20blob%3A%20zip%20%7D%2C%20ORIGIN)%3B%0A%20%20%20%20%20%20finish(%27Sent%20to%20Homework%20Checker.%20Switch%20to%20that%20tab.%27)%3B%0A%20%20%20%20%7D%20catch%20(err)%20%7B%0A%20%20%20%20%20%20sent%20%3D%20false%3B%0A%20%20%20%20%20%20finish(%27Could%20not%20send%20the%20files%20to%20Homework%20Checker%20(%27%20%2B%20err.message%20%2B%20%27).%20Use%20Download%20all%20files%20instead.%27%2C%2010000)%3B%0A%20%20%20%20%7D%0A%20%20%7D%0A%0A%20%20function%20assignmentName()%20%7B%0A%20%20%20%20var%20h%20%3D%20document.querySelector(%27h1%2C%20h2%2C%20.bb-page-heading%27)%3B%0A%20%20%20%20var%20t%20%3D%20(h%20%26%26%20h.textContent%20%7C%7C%20document.title%20%7C%7C%20%27%27).replace(%2F%5Cs%2B%2Fg%2C%20%27%20%27).replace(%2F%5E.*Assignments%5Cs*%3E%5Cs*%2Fi%2C%20%27%27).trim()%3B%0A%20%20%20%20return%20(t%20%7C%7C%20%27Assignment%27).slice(0%2C%20120)%3B%0A%20%20%7D%0A%0A%20%20%2F%2F%20----%20catch%20the%20%22Download%20all%20files%22%20request%20instead%20of%20letting%20it%20save%20a%20file%20----%0A%20%20var%20undo%20%3D%20%5B%5D%3B%0A%20%20function%20stopHooks()%20%7B%20while%20(undo.length)%20%7B%20try%20%7B%20undo.pop()()%3B%20%7D%20catch%20(e)%20%7B%7D%20%7D%20%7D%0A%20%20var%20caught%20%3D%20false%3B%0A%20%20function%20got(u)%20%7B%0A%20%20%20%20if%20(caught)%20return%3B%0A%20%20%20%20caught%20%3D%20true%3B%0A%20%20%20%20stopHooks()%3B%0A%20%20%20%20fetchZip(new%20URL(u%2C%20location.href).href)%3B%0A%20%20%7D%0A%20%20%2F%2F%20a)%20page%20navigates%20to%20the%20download%20(location.href%20%3D%20...%2C%20link%20click%2C%20form%20submit)%0A%20%20if%20(window.navigation%20%26%26%20navigation.addEventListener)%20%7B%0A%20%20%20%20var%20nav%20%3D%20function%20(e)%20%7B%0A%20%20%20%20%20%20if%20(e.destination%20%26%26%20MATCH.test(e.destination.url))%20%7B%20if%20(e.cancelable)%20e.preventDefault()%3B%20got(e.destination.url)%3B%20%7D%0A%20%20%20%20%7D%3B%0A%20%20%20%20navigation.addEventListener(%27navigate%27%2C%20nav)%3B%0A%20%20%20%20undo.push(function%20()%20%7B%20navigation.removeEventListener(%27navigate%27%2C%20nav)%3B%20%7D)%3B%0A%20%20%7D%0A%20%20%2F%2F%20b)%20page%20opens%20the%20download%20in%20a%20new%20window%0A%20%20var%20realOpen%20%3D%20window.open%3B%0A%20%20window.open%20%3D%20function%20(u)%20%7B%0A%20%20%20%20if%20(u%20%26%26%20MATCH.test(String(u)))%20%7B%20got(String(u))%3B%20return%20null%3B%20%7D%0A%20%20%20%20return%20realOpen.apply(window%2C%20arguments)%3B%0A%20%20%7D%3B%0A%20%20undo.push(function%20()%20%7B%20window.open%20%3D%20realOpen%3B%20%7D)%3B%0A%20%20%2F%2F%20c)%20page%20loads%20the%20download%20in%20a%20hidden%20iframe%0A%20%20var%20mo%20%3D%20new%20MutationObserver(function%20(list)%20%7B%0A%20%20%20%20list.forEach(function%20(m)%20%7B%0A%20%20%20%20%20%20var%20nodes%20%3D%20m.type%20%3D%3D%3D%20%27attributes%27%20%3F%20%5Bm.target%5D%20%3A%20Array.prototype.slice.call(m.addedNodes)%3B%0A%20%20%20%20%20%20nodes.forEach(function%20(n)%20%7B%0A%20%20%20%20%20%20%20%20if%20(n.tagName%20%3D%3D%3D%20%27IFRAME%27%20%26%26%20n.src%20%26%26%20MATCH.test(n.src))%20%7B%20var%20s%20%3D%20n.src%3B%20n.remove()%3B%20got(s)%3B%20%7D%0A%20%20%20%20%20%20%7D)%3B%0A%20%20%20%20%7D)%3B%0A%20%20%7D)%3B%0A%20%20mo.observe(document.documentElement%2C%20%7B%20childList%3A%20true%2C%20subtree%3A%20true%2C%20attributes%3A%20true%2C%20attributeFilter%3A%20%5B%27src%27%5D%20%7D)%3B%0A%20%20undo.push(function%20()%20%7B%20mo.disconnect()%3B%20%7D)%3B%0A%20%20%2F%2F%20d)%20page%20requests%20it%20with%20fetch%20%2F%20XMLHttpRequest%0A%20%20var%20realXhrOpen%20%3D%20XMLHttpRequest.prototype.open%3B%0A%20%20XMLHttpRequest.prototype.open%20%3D%20function%20(m%2C%20u)%20%7B%0A%20%20%20%20if%20(u%20%26%26%20MATCH.test(String(u)))%20got(String(u))%3B%0A%20%20%20%20return%20realXhrOpen.apply(this%2C%20arguments)%3B%0A%20%20%7D%3B%0A%20%20undo.push(function%20()%20%7B%20XMLHttpRequest.prototype.open%20%3D%20realXhrOpen%3B%20%7D)%3B%0A%20%20var%20realFetch%20%3D%20window.fetch%3B%0A%20%20window.fetch%20%3D%20function%20(r)%20%7B%0A%20%20%20%20var%20u%20%3D%20typeof%20r%20%3D%3D%3D%20%27string%27%20%3F%20r%20%3A%20r%20%26%26%20r.url%3B%0A%20%20%20%20if%20(u%20%26%26%20MATCH.test(u))%20got(u)%3B%0A%20%20%20%20return%20realFetch.apply(window%2C%20arguments)%3B%0A%20%20%7D%3B%0A%20%20undo.push(function%20()%20%7B%20window.fetch%20%3D%20realFetch%3B%20%7D)%3B%0A%0A%20%20%2F%2F%20----%20click%20More%20%3E%20Download%20all%20files%20----%0A%20%20function%20textOf(el)%20%7B%20return%20(el.textContent%20%7C%7C%20%27%27).replace(%2F%5B%5EA-Za-z%20%5D%2Fg%2C%20%27%20%27).replace(%2F%5Cs%2B%2Fg%2C%20%27%20%27).trim()%3B%20%7D%0A%20%20function%20visible(el)%20%7B%20return%20!!(el.offsetWidth%20%7C%7C%20el.offsetHeight%20%7C%7C%20el.getClientRects().length)%3B%20%7D%0A%20%20function%20findByText(re%2C%20sel)%20%7B%0A%20%20%20%20var%20els%20%3D%20document.querySelectorAll(sel)%2C%20best%20%3D%20null%3B%0A%20%20%20%20for%20(var%20i%20%3D%200%3B%20i%20%3C%20els.length%3B%20i%2B%2B)%20%7B%0A%20%20%20%20%20%20if%20(re.test(textOf(els%5Bi%5D))%20%26%26%20visible(els%5Bi%5D))%20best%20%3D%20els%5Bi%5D%3B%20%20%20%2F%2F%20last%20match%20%3D%20deepest%2Fmost%20recent%20menu%0A%20%20%20%20%7D%0A%20%20%20%20return%20best%3B%0A%20%20%7D%0A%20%20var%20DL%20%3D%20%2F%5EDownload%20all%20files%24%2Fi%3B%0A%20%20say(%27Getting%20the%20files%20from%20OnCampus%E2%80%A6%27)%3B%0A%20%20var%20item%20%3D%20findByText(DL%2C%20%27a%2C%20button%2C%20li%2C%20%5Brole%3Dmenuitem%5D%27)%3B%0A%20%20if%20(!item)%20%7B%0A%20%20%20%20var%20more%20%3D%20findByText(%2F%5EMore%24%2Fi%2C%20%27button%2C%20a%2C%20%5Brole%3Dbutton%5D%27)%3B%0A%20%20%20%20if%20(more)%20more.click()%3B%0A%20%20%7D%0A%20%20var%20tries%20%3D%200%3B%0A%20%20(function%20clickItem()%20%7B%0A%20%20%20%20if%20(caught)%20return%3B%0A%20%20%20%20item%20%3D%20item%20%7C%7C%20findByText(DL%2C%20%27a%2C%20button%2C%20li%2C%20%5Brole%3Dmenuitem%5D%27)%3B%0A%20%20%20%20if%20(item)%20%7B%20item.click()%3B%20setTimeout(waitOrAsk%2C%201500)%3B%20return%3B%20%7D%0A%20%20%20%20if%20(%2B%2Btries%20%3C%2015)%20return%20setTimeout(clickItem%2C%20200)%3B%0A%20%20%20%20waitOrAsk()%3B%0A%20%20%7D)()%3B%0A%20%20function%20waitOrAsk()%20%7B%0A%20%20%20%20if%20(caught)%20return%3B%0A%20%20%20%20say(%27Now%20click%20More%20%E2%96%B8%20Download%20all%20files%20on%20the%20OnCampus%20page.%20The%20files%20will%20go%20to%20Homework%20Checker%20instead%20of%20your%20Downloads%20folder.%27)%3B%0A%20%20%20%20boxTimer%20%3D%20setTimeout(function%20()%20%7B%20if%20(!caught)%20finish(%27Stopped%20waiting.%20Click%20the%20bookmark%20again%20to%20retry.%27%2C%205000)%3B%20%7D%2C%20120000)%3B%0A%20%20%7D%0A%0A%20%20%2F%2F%20----%20fetch%20the%20zip%20with%20your%20OnCampus%20sign-in%20----%0A%20%20function%20fetchZip(u)%20%7B%0A%20%20%20%20clearTimeout(boxTimer)%3B%0A%20%20%20%20%2F%2F%20OnCampus%20builds%20the%20zip%20before%20it%20sends%20anything%2C%20which%20can%20take%20a%20while%20for%20a%20big%20assignment%0A%20%20%20%20var%20t0%20%3D%20Date.now()%3B%0A%20%20%20%20function%20packing()%20%7B%20say(%27OnCampus%20is%20packing%20up%20the%20files%E2%80%A6%20%27%20%2B%20clock(t0)%20%2B%20%27%5CnBig%20assignments%20can%20take%20a%20minute%20or%20two.%20It%E2%80%99s%20still%20working.%27)%3B%20%7D%0A%20%20%20%20packing()%3B%0A%20%20%20%20tick%20%3D%20setInterval(packing%2C%201000)%3B%0A%20%20%20%20realFetch.call(window%2C%20u%2C%20%7B%20credentials%3A%20%27include%27%20%7D).then(function%20(r)%20%7B%0A%20%20%20%20%20%20clearInterval(tick)%3B%0A%20%20%20%20%20%20if%20(!r.ok)%20throw%20new%20Error(%27OnCampus%20said%20%27%20%2B%20r.status)%3B%0A%20%20%20%20%20%20var%20total%20%3D%20%2Br.headers.get(%27Content-Length%27)%20%7C%7C%200%3B%0A%20%20%20%20%20%20if%20(!r.body%20%7C%7C%20!r.body.getReader)%20return%20r.blob()%3B%0A%20%20%20%20%20%20var%20reader%20%3D%20r.body.getReader()%2C%20parts%20%3D%20%5B%5D%2C%20n%20%3D%200%3B%0A%20%20%20%20%20%20return%20(function%20pump()%20%7B%0A%20%20%20%20%20%20%20%20return%20reader.read().then(function%20(res)%20%7B%0A%20%20%20%20%20%20%20%20%20%20if%20(res.done)%20return%20new%20Blob(parts%2C%20%7B%20type%3A%20%27application%2Fzip%27%20%7D)%3B%0A%20%20%20%20%20%20%20%20%20%20parts.push(res.value)%3B%20n%20%2B%3D%20res.value.length%3B%0A%20%20%20%20%20%20%20%20%20%20say(%27Downloading%20the%20files%20into%20your%20browser%E2%80%A6%20%27%20%2B%20(n%20%2F%201e6).toFixed(1)%20%2B%0A%20%20%20%20%20%20%20%20%20%20%20%20(total%20%3F%20%27%20of%20%27%20%2B%20(total%20%2F%201e6).toFixed(1)%20%3A%20%27%27)%20%2B%20%27%20MB%27)%3B%0A%20%20%20%20%20%20%20%20%20%20return%20pump()%3B%0A%20%20%20%20%20%20%20%20%7D)%3B%0A%20%20%20%20%20%20%7D)()%3B%0A%20%20%20%20%7D).then(function%20(b)%20%7B%0A%20%20%20%20%20%20zip%20%3D%20b%3B%0A%20%20%20%20%20%20if%20(!w%20%7C%7C%20w.closed)%20%7B%20btn.style.display%20%3D%20%27inline-block%27%3B%20say(%27Files%20ready.%20Click%20below%20to%20open%20Homework%20Checker.%27)%3B%20return%3B%20%7D%0A%20%20%20%20%20%20say(%27Files%20ready.%20Waiting%20for%20Homework%20Checker%20to%20open%E2%80%A6%27)%3B%0A%20%20%20%20%20%20send()%3B%0A%20%20%20%20%20%20setTimeout(function%20()%20%7B%0A%20%20%20%20%20%20%20%20if%20(!sent)%20%7B%20btn.style.display%20%3D%20%27inline-block%27%3B%20say(%27Homework%20Checker%20didn%E2%80%99t%20answer.%20Click%20below%20to%20open%20it%20again.%27)%3B%20%7D%0A%20%20%20%20%20%20%7D%2C%2015000)%3B%0A%20%20%20%20%7D).catch(function%20(err)%20%7B%0A%20%20%20%20%20%20clearInterval(tick)%3B%0A%20%20%20%20%20%20finish(%27Could%20not%20get%20the%20files%3A%20%27%20%2B%20err.message%20%2B%20%27.%20Use%20Download%20all%20files%20instead.%27%2C%2010000)%3B%0A%20%20%20%20%7D)%3B%0A%20%20%7D%0A%7D)()%3B%0A" onclick="toast('Drag it to your bookmarks bar instead of clicking it');return false">Check Homework</a></p>
   <p class="hint">Can't see the bookmarks bar? Press Ctrl+Shift+B.</p>
   <ol style="padding-left:20px">
     <li>In OnCampus, open the assignment (the page with <b>More ▸ Download all files</b>).</li>
@@ -219,6 +238,14 @@ footer a{color:var(--maroon)}
   <p class="hint">The bookmark opens the online copy of this page (luckiphysics.github.io). It still runs only in your browser: the files go straight from the OnCampus tab to this one and are never uploaded.
   Rosters are saved separately for each copy, so the first time, use <b>Rosters… ▸ Export backup</b> on your usual copy and <b>Import backup</b> on the online one.</p>
   <div class="row"><span style="flex:1"></span><button id="bmClose">Close</button></div>
+</dialog>
+
+<dialog id="ncDlg">
+  <h2 style="margin-top:0;font-size:17px">New class from this assignment</h2>
+  <p id="ncMsg"></p>
+  <div class="row"><input type="text" id="ncName" placeholder="Class name, e.g. Period 6" style="flex:1"></div>
+  <p class="hint">Students who didn’t turn this one in aren’t in the zip. When they show up in a later assignment, check them and click <b>Add checked students to this class</b>. You can fix names or the order any time in <b>Rosters…</b></p>
+  <div class="row"><button class="primary" id="ncSave">Create class</button><span style="flex:1"></span><button id="ncCancel">Cancel</button></div>
 </dialog>
 
 <dialog id="rosterDlg">
@@ -262,8 +289,8 @@ footer a{color:var(--maroon)}
 
 <script>
 pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.getElementById('pdfWorkerSrc').textContent], {type:'text/javascript'}));
-const APP_VERSION = '1.7';          // bump this with each change
-const APP_DATE = '2026-12-04';
+const APP_VERSION = '1.8';          // bump this with each change
+const APP_DATE = '2026-12-16';
 const $ = s => document.querySelector(s);
 
 // ---------- storage (wrapped: can fail in private windows) ----------
@@ -354,11 +381,29 @@ const IMG = ['jpg','jpeg','png','gif','webp','bmp'];
 function fileKind(n){ const e = n.split('.').pop().toLowerCase(); return e==='pdf' ? 'pdf' : IMG.includes(e) ? 'img' : e==='heic'||e==='heif' ? 'heic' : 'other'; }
 const MIME = {pdf:'application/pdf',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',bmp:'image/bmp'};
 
+// Progress box inside the drop area (used while the bookmark is fetching and while a zip is opening)
+let busyT = null;
+function busy(msg, opts = {}){
+  const box = $('#dropStatus');
+  if (msg == null){ box.classList.add('hidden'); clearInterval(busyT); busyT = null; return; }
+  box.classList.remove('hidden'); box.classList.toggle('err', !!opts.err);
+  $('#dropMsg').textContent = msg;
+  $('#dropTime').classList.toggle('hidden', /\d:\d\d/.test(msg));   // the message already has its own timer
+  if (opts.err){ clearInterval(busyT); busyT = null; $('#dropTime').textContent = ''; return; }
+  if (!busyT){
+    const t0 = Date.now();
+    const show = () => { const s = Math.round((Date.now() - t0) / 1000); $('#dropTime').textContent = `Working… ${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`; };
+    show(); busyT = setInterval(show, 1000);
+  }
+}
+const breathe = () => new Promise(r => setTimeout(r));   // let the screen update during long loops
+
 async function loadZip(file){
-  if (!roster().length){ pendingZip = file; toast('Add a roster for this class first (Rosters…)'); $('#rosterDlg').showModal(); fillRosterDlg(); return; }
-  pendingZip = null;
+  pendingZip = null;   // no roster yet is fine: everyone lands in the unmatched list and you can start a class from it
   let zip;
-  try { zip = await JSZip.loadAsync(file); } catch(e){ toast('Could not open that zip file.'); return; }
+  busy('Opening the zip…');
+  await breathe();
+  try { zip = await JSZip.loadAsync(file); } catch(e){ busy('Could not open that zip file. Try “Download all files” in OnCampus and drop the zip here.', {err: true}); toast('Could not open that zip file.'); return; }
   cleanup();
   currentZipName = file.name.replace(/\.zip$/i,'');
   const groups = new Map();
@@ -366,7 +411,9 @@ async function loadZip(file){
   zip.forEach((path, entry) => { if (!entry.dir) entries.push([path, entry]); });
   // Zips made on Windows can use backslashes, so split on either kind of slash
   const topDirs = new Set(entries.map(([p]) => split(p)).filter(a => a.length > 1).map(a => a[0]));
+  let done = 0;
   for (const [path, entry] of entries){
+    if (done++ % 3 === 0){ busy(`Opening files… ${done} of ${entries.length}`); await breathe(); }
     const parts = split(path);
     const fname = parts.at(-1);
     if (parts.some(p => p === '__MACOSX') || fname.startsWith('.') || fname === 'Thumbs.db' || fname === 'desktop.ini') continue;
@@ -400,9 +447,11 @@ async function loadZip(file){
     else unmatched.push({folder, id, files, loose});
   }
   resetScores();
+  busy(null);
   $('#drop').classList.add('hidden');
   $('#work').classList.remove('hidden');
   render();
+  if (!roster().length && unmatched.some(u => newNameFor(u))) openNewClass();
 }
 
 function cleanup(){
@@ -540,14 +589,48 @@ function renderOut(){
   const names = roster();
   $('#outList').textContent = names.map(n => `${(scores[n] ?? '').toString().padStart(5)}   ${n}`).join('\n');
 }
+// Name a new student gets when added from an unmatched folder (null for files with no student info)
+function newNameFor(u){ return u.id && !u.loose ? prettyName(u.folder.replace(/_\d+$/,'')) : null; }
+// Put a name into the current class in alphabetical order. Returns true if it was new.
+function addToClass(nm){
+  const r = rosters[$('#period').value]; if (!r) return false;
+  if (r.includes(nm)) return false;
+  let at = r.findIndex(x => x.localeCompare(nm) > 0); if (at < 0) at = r.length;
+  r.splice(at, 0, nm); return true;
+}
+function assignUnm(u, name){
+  const prior = subs.get(name);
+  if (prior) prior.files.push(...u.files); else subs.set(name, {folder: u.folder, id: u.id, files: u.files});
+  if (u.id) idMap[u.id] = name;
+  const i = unmatched.indexOf(u); if (i >= 0) unmatched.splice(i, 1);
+  edited.delete(name); scores[name] = String(maxPts());
+}
+const picked = new Set();   // unmatched rows with their box checked
+function updateUnmBar(){
+  for (const u of [...picked]) if (!unmatched.includes(u)) picked.delete(u);
+  const n = picked.size;
+  $('#unmCount').textContent = n ? `${n} checked` : '';
+  $('#unmAdd').disabled = !n; $('#unmIgnore').disabled = !n;
+  $('#unmAll').checked = n > 0 && n === unmatched.length;
+  $('#unmAll').indeterminate = n > 0 && n < unmatched.length;
+  $('#unmAdd').textContent = $('#period').value && rosters[$('#period').value] ? 'Add checked students to this class' : 'Start a class with the checked students…';
+}
 function renderUnmatched(){
   const p = $('#unmPanel'), list = $('#unmList');
   p.classList.toggle('hidden', !unmatched.length);
   list.innerHTML = '';
-  const free = roster().filter(n => !subs.has(n));
-  const taken = roster().filter(n => subs.has(n));
-  unmatched.forEach((u, ui) => {
-    const row = document.createElement('div'); row.className = 'unm-row';
+  const names = roster();
+  const free = names.filter(n => !subs.has(n));
+  const taken = names.filter(n => subs.has(n));
+  // Looks like a different class (nothing matched): offer to start one from this assignment
+  const looksNew = unmatched.filter(u => newNameFor(u)).length >= 3 && subs.size === 0;
+  $('#unmNew').classList.toggle('hidden', !looksNew);
+  $('#unmNewMsg').textContent = names.length ? `None of these students are in ${$('#period').value}. Is this a different class?` : 'You don’t have a class yet.';
+  unmatched.forEach(u => {
+    const row = document.createElement('div'); row.className = 'unm-row' + (picked.has(u) ? ' picked' : '');
+    const box = document.createElement('input'); box.type = 'checkbox'; box.className = 'unm-pick'; box.checked = picked.has(u);
+    box.title = 'Check to add or ignore several at once';
+    box.onchange = () => { box.checked ? picked.add(u) : picked.delete(u); row.classList.toggle('picked', box.checked); updateUnmBar(); };
     const thumbs = document.createElement('div'); thumbs.className = 'unm-thumbs';
     u.files.forEach(f => {
       const t = document.createElement('div'); t.className = 'unm-thumb'; t.title = 'Click to open full size';
@@ -557,33 +640,78 @@ function renderUnmatched(){
     });
     const info = document.createElement('div'); info.className = 'unm-info';
     info.innerHTML = `<code>${esc(u.folder)}</code><div class="hint">${u.files.length} file${u.files.length>1?'s':''} · in zip as: ${esc(u.files[0].path)}</div>`;
-    row.append(thumbs, info);
+    row.append(box, thumbs, info);
+    const nm = newNameFor(u);
     const sel = document.createElement('select');
     sel.innerHTML = '<option value="">Choose student…</option>' + free.map(n => `<option>${esc(n)}</option>`).join('')
       + (taken.length ? '<optgroup label="Already has files (adds to them)">' + taken.map(n => `<option>${esc(n)}</option>`).join('') + '</optgroup>' : '')
-      + (u.id && !u.loose ? `<option value="__new__">+ Add ${esc(prettyName(u.folder.replace(/_\d+$/,'')))} to this class</option>` : '');
+      + (nm && names.length ? `<option value="__new__">+ Add ${esc(nm)} to this class</option>` : '');
     sel.onchange = () => {
       if (!sel.value) return;
-      if (sel.value === '__new__'){
-        const nm = prettyName(u.folder.replace(/_\d+$/,''));
-        const r = rosters[$('#period').value];
-        if (!r.includes(nm)){
-          let at = r.findIndex(x => x.localeCompare(nm) > 0); if (at < 0) at = r.length;
-          r.splice(at, 0, nm); store.set('hc.rosters', rosters);
-          toast(`Added ${nm}. Check that the gradebook order still matches.`);
-        }
-        const opt = document.createElement('option'); opt.value = nm; sel.appendChild(opt); sel.value = nm;
-      }
-      const prior = subs.get(sel.value);
-      if (prior) prior.files.push(...u.files); else subs.set(sel.value, {folder: u.folder, id: u.id, files: u.files});
-      if (u.id){ idMap[u.id] = sel.value; store.set('hc.idmap', idMap); }
-      unmatched.splice(ui, 1); edited.delete(sel.value); scores[sel.value] = String(maxPts()); render();
+      let who = sel.value;
+      if (who === '__new__'){ who = nm; if (addToClass(nm)){ store.set('hc.rosters', rosters); toast(`Added ${nm}. Check that the gradebook order still matches.`); } }
+      assignUnm(u, who); store.set('hc.idmap', idMap); render();
     };
     const skip = document.createElement('button'); skip.textContent = 'Ignore';
-    skip.onclick = () => { unmatched.splice(ui, 1); render(); };
+    skip.onclick = () => { unmatched.splice(unmatched.indexOf(u), 1); render(); };
     row.append(sel, skip); list.appendChild(row);
   });
+  updateUnmBar();
 }
+$('#unmAll').onchange = e => { picked.clear(); if (e.target.checked) unmatched.forEach(u => picked.add(u)); renderUnmatched(); };
+$('#unmIgnore').onclick = () => {
+  const n = picked.size;
+  unmatched = unmatched.filter(u => !picked.has(u)); picked.clear(); render();
+  toast(`Ignored ${n} file${n>1?'s':''}`);
+};
+$('#unmAdd').onclick = () => {
+  if (!rosters[$('#period').value]){ openNewClass([...picked]); return; }
+  let added = 0, moved = 0, noName = 0;
+  for (const u of unmatched.filter(u => picked.has(u))){
+    const nm = newNameFor(u);
+    if (!nm){ noName++; continue; }
+    if (addToClass(nm)) added++;
+    assignUnm(u, nm); moved++;
+  }
+  store.set('hc.rosters', rosters); store.set('hc.idmap', idMap);
+  picked.clear(); render();
+  toast(`Added ${added} student${added===1?'':'s'} to ${$('#period').value}` + (moved > added ? ` (${moved - added} already there)` : '')
+    + (noName ? `. ${noName} file${noName>1?'s have':' has'} no student name: pick those by hand.` : '. Check that the gradebook order still matches.'));
+};
+
+// ---------- new class straight from an assignment ----------
+let ncFrom = null;   // the unmatched rows the class is made from (null = everyone in this assignment)
+function ncStudents(){
+  const groups = ncFrom || [...subs.values(), ...unmatched];
+  const byId = new Map();
+  for (const g of groups){ const nm = newNameFor(g); if (nm) byId.set(g.id, nm); }
+  return byId;
+}
+function openNewClass(from = null){
+  ncFrom = from;
+  const n = new Set(ncStudents().values()).size;
+  if (!n){ toast('None of these have a student name to start a class from'); return; }
+  $('#ncMsg').textContent = `This will make a class of the ${n} student${n>1?'s':''} ${from ? 'you checked' : 'in this assignment'}, in alphabetical order.`;
+  $('#ncName').value = '';
+  $('#ncDlg').showModal(); $('#ncName').focus();
+}
+$('#unmNewBtn').onclick = () => openNewClass();
+$('#ncCancel').onclick = () => $('#ncDlg').close();
+$('#ncName').onkeydown = e => { if (e.key === 'Enter') $('#ncSave').click(); };
+$('#ncSave').onclick = () => {
+  const name = $('#ncName').value.trim();
+  if (!name){ toast('Give the class a name'); return; }
+  if (rosters[name]){ toast(`There’s already a class called ${name}. Pick another name.`); return; }
+  const byId = ncStudents();
+  const list = [...new Set(byId.values())].sort((a, b) => a.localeCompare(b));
+  rosters[name] = list; store.set('hc.rosters', rosters);
+  for (const [id, nm] of byId) idMap[id] = nm;
+  store.set('hc.idmap', idMap);
+  settings.period = name; fillPeriods(); saveSettings();
+  $('#ncDlg').close(); picked.clear();
+  rematch();
+  toast(`Made ${name} with ${list.length} students. Add the rest as they turn things in.`);
+};
 
 // ---------- lightbox ----------
 function openLb(i){ lbIndex = i; $('#lb').classList.remove('hidden'); document.body.style.overflow='hidden'; fillLb(); }
@@ -686,7 +814,7 @@ $('#rSave').onclick = () => {
     for (const [id, n] of Object.entries(pendingIds)) if (list.includes(n)) idMap[id] = n;
     store.set('hc.idmap', idMap); pendingIds = null;
   }
-  settings.period = name; saveSettings(); fillPeriods(); fillRosterDlg(name);
+  settings.period = name; fillPeriods(); saveSettings(); fillRosterDlg(name);
   toast(`Saved ${list.length} students in ${name}`);
   if (subs.size || unmatched.length) rematch();
 };
@@ -761,8 +889,14 @@ let pendingZip = null;
 if (window.opener && /[?&]oncampus=/.test(location.search)){
   let gotZip = false;
   $('#drop strong').textContent = 'Getting the files from OnCampus…';
+  busy('Waiting for the OnCampus tab…');
   window.addEventListener('message', e => {
     if (!/^https:\/\/[a-z0-9-]+\.myschoolapp\.com$/i.test(e.origin)) return;
+    if (e.data && e.data.type === 'hc-status' && !gotZip){
+      const t = String(e.data.text || '').slice(0, 300);
+      if (t) busy(t, {err: /^(Could not|Stopped)/.test(t)});
+      return;
+    }
     if (!e.data || e.data.type !== 'hc-zip' || !(e.data.blob instanceof Blob)) return;
     gotZip = true;
     $('#drop strong').textContent = 'Drop the OnCampus “Download all files” zip here';
@@ -784,7 +918,7 @@ $('#maxPts').value = settings.max ?? 10;
 $('#missVal').value = settings.miss ?? '0';
 $('#size').value = settings.size ?? 300;
 document.documentElement.style.setProperty('--tile', $('#size').value + 'px');
-if (!Object.keys(rosters).length) setTimeout(() => { fillRosterDlg(); $('#rosterDlg').showModal(); }, 300);
+if (!Object.keys(rosters).length && !/[?&]oncampus=/.test(location.search)) setTimeout(() => { fillRosterDlg(); $('#rosterDlg').showModal(); }, 300);
 </script>
 </body>
 </html>

@@ -64,11 +64,21 @@ section.panel h2{font-size:15px;margin:0 0 10px}
 .unm-thumb img,.unm-thumb canvas{max-width:100%;max-height:100%}
 .unm-thumb .ph{font-size:10px;padding:2px}
 .unm-info{min-width:200px;flex:1}
+.unm-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:8px 10px;margin:4px 0 6px;background:#f7f5f1;border:1px solid var(--line);border-radius:8px;position:sticky;top:0;z-index:2}
+.unm-bar label{display:flex;gap:6px;align-items:center;cursor:pointer}
+.unm-pick{width:20px;height:20px;cursor:pointer;accent-color:var(--maroon)}
+.unm-row.picked{background:#fbf6f6}
+#unmNew{padding:10px 12px;margin:4px 0 8px;border:1px solid #e8d9a8;background:#fdf8e8;border-radius:8px}
 .unm-row code{background:#f3f1ee;padding:2px 6px;border-radius:4px}
 #out{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start}
 #outList{font:13px/1.5 ui-monospace,Consolas,monospace;border:1px solid var(--line);border-radius:6px;padding:6px 10px;max-height:320px;overflow:auto;min-width:260px;margin:0}
 .hint{color:var(--muted);font-size:13px;margin:6px 0 0}
 .hidden{display:none!important}
+#dropStatus{margin:14px auto 0;max-width:520px;padding:10px 14px;border:1px solid #e3d6d8;border-radius:10px;background:#fbf6f6;color:var(--ink);font-size:15px;white-space:pre-line;text-align:left;display:flex;gap:10px;align-items:flex-start}
+#dropStatus .spin{flex:none;width:16px;height:16px;margin-top:2px;border:3px solid #e3d6d8;border-top-color:var(--maroon);border-radius:50%;animation:spin 1s linear infinite}
+#dropStatus.err .spin{display:none}
+#dropTime{color:var(--muted);font-size:13px;display:block;margin-top:2px}
+@keyframes spin{to{transform:rotate(360deg)}}
 dialog{border:none;border-radius:12px;padding:18px;width:min(560px,94vw);box-shadow:0 20px 60px rgba(0,0,0,.3)}
 dialog::backdrop{background:rgba(0,0,0,.4)}
 dialog textarea{width:100%;height:280px;font:13px/1.4 ui-monospace,Consolas,monospace;padding:8px;border:1px solid var(--line);border-radius:6px}
@@ -102,6 +112,7 @@ footer a{color:var(--maroon)}
   <div id="drop">
     <strong>Drop the OnCampus “Download all files” zip here</strong><br>or click to choose it.
     <div class="hint">Everything stays on this computer. Files are opened in your browser and are never uploaded.</div>
+    <div id="dropStatus" class="hidden"><span class="spin"></span><div><span id="dropMsg"></span><span id="dropTime"></span></div></div>
     <input type="file" id="zipInput" accept=".zip" class="hidden">
   </div>
 
@@ -123,8 +134,16 @@ footer a{color:var(--maroon)}
 
     <section class="panel hidden" id="unmPanel">
       <h2>Files that didn’t match a name on the roster</h2>
+      <div id="unmNew" class="hidden"><span id="unmNewMsg"></span> <button class="primary" id="unmNewBtn">Start a new class from this assignment…</button></div>
+      <div class="unm-bar">
+        <label><input type="checkbox" class="unm-pick" id="unmAll"> Select all</label>
+        <span class="hint" style="margin:0" id="unmCount"></span>
+        <span style="flex:1"></span>
+        <button class="primary" id="unmAdd" disabled>Add checked students to this class</button>
+        <button id="unmIgnore" disabled>Ignore checked</button>
+      </div>
       <div id="unmList"></div>
-      <p class="hint">Pick the student for each one. The page remembers the OnCampus number, so it will match automatically next time.</p>
+      <p class="hint">Check new students and click <b>Add checked students to this class</b> (each is added under the name OnCampus uses, in alphabetical order), or pick the student for one row. The page remembers the OnCampus number, so it will match automatically next time.</p>
     </section>
 
     <div class="grid" id="grid"></div>
@@ -158,6 +177,14 @@ footer a{color:var(--maroon)}
   <p class="hint">The bookmark opens the online copy of this page (luckiphysics.github.io). It still runs only in your browser: the files go straight from the OnCampus tab to this one and are never uploaded.
   Rosters are saved separately for each copy, so the first time, use <b>Rosters… ▸ Export backup</b> on your usual copy and <b>Import backup</b> on the online one.</p>
   <div class="row"><span style="flex:1"></span><button id="bmClose">Close</button></div>
+</dialog>
+
+<dialog id="ncDlg">
+  <h2 style="margin-top:0;font-size:17px">New class from this assignment</h2>
+  <p id="ncMsg"></p>
+  <div class="row"><input type="text" id="ncName" placeholder="Class name, e.g. Period 6" style="flex:1"></div>
+  <p class="hint">Students who didn’t turn this one in aren’t in the zip. When they show up in a later assignment, check them and click <b>Add checked students to this class</b>. You can fix names or the order any time in <b>Rosters…</b></p>
+  <div class="row"><button class="primary" id="ncSave">Create class</button><span style="flex:1"></span><button id="ncCancel">Cancel</button></div>
 </dialog>
 
 <dialog id="rosterDlg">
@@ -201,8 +228,8 @@ footer a{color:var(--maroon)}
 
 <script>
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-const APP_VERSION = '1.7';          // bump this with each change
-const APP_DATE = '2026-12-04';
+const APP_VERSION = '1.8';          // bump this with each change
+const APP_DATE = '2026-12-16';
 const $ = s => document.querySelector(s);
 
 // ---------- storage (wrapped: can fail in private windows) ----------
@@ -293,11 +320,29 @@ const IMG = ['jpg','jpeg','png','gif','webp','bmp'];
 function fileKind(n){ const e = n.split('.').pop().toLowerCase(); return e==='pdf' ? 'pdf' : IMG.includes(e) ? 'img' : e==='heic'||e==='heif' ? 'heic' : 'other'; }
 const MIME = {pdf:'application/pdf',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',bmp:'image/bmp'};
 
+// Progress box inside the drop area (used while the bookmark is fetching and while a zip is opening)
+let busyT = null;
+function busy(msg, opts = {}){
+  const box = $('#dropStatus');
+  if (msg == null){ box.classList.add('hidden'); clearInterval(busyT); busyT = null; return; }
+  box.classList.remove('hidden'); box.classList.toggle('err', !!opts.err);
+  $('#dropMsg').textContent = msg;
+  $('#dropTime').classList.toggle('hidden', /\d:\d\d/.test(msg));   // the message already has its own timer
+  if (opts.err){ clearInterval(busyT); busyT = null; $('#dropTime').textContent = ''; return; }
+  if (!busyT){
+    const t0 = Date.now();
+    const show = () => { const s = Math.round((Date.now() - t0) / 1000); $('#dropTime').textContent = `Working… ${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`; };
+    show(); busyT = setInterval(show, 1000);
+  }
+}
+const breathe = () => new Promise(r => setTimeout(r));   // let the screen update during long loops
+
 async function loadZip(file){
-  if (!roster().length){ pendingZip = file; toast('Add a roster for this class first (Rosters…)'); $('#rosterDlg').showModal(); fillRosterDlg(); return; }
-  pendingZip = null;
+  pendingZip = null;   // no roster yet is fine: everyone lands in the unmatched list and you can start a class from it
   let zip;
-  try { zip = await JSZip.loadAsync(file); } catch(e){ toast('Could not open that zip file.'); return; }
+  busy('Opening the zip…');
+  await breathe();
+  try { zip = await JSZip.loadAsync(file); } catch(e){ busy('Could not open that zip file. Try “Download all files” in OnCampus and drop the zip here.', {err: true}); toast('Could not open that zip file.'); return; }
   cleanup();
   currentZipName = file.name.replace(/\.zip$/i,'');
   const groups = new Map();
@@ -305,7 +350,9 @@ async function loadZip(file){
   zip.forEach((path, entry) => { if (!entry.dir) entries.push([path, entry]); });
   // Zips made on Windows can use backslashes, so split on either kind of slash
   const topDirs = new Set(entries.map(([p]) => split(p)).filter(a => a.length > 1).map(a => a[0]));
+  let done = 0;
   for (const [path, entry] of entries){
+    if (done++ % 3 === 0){ busy(`Opening files… ${done} of ${entries.length}`); await breathe(); }
     const parts = split(path);
     const fname = parts.at(-1);
     if (parts.some(p => p === '__MACOSX') || fname.startsWith('.') || fname === 'Thumbs.db' || fname === 'desktop.ini') continue;
@@ -339,9 +386,11 @@ async function loadZip(file){
     else unmatched.push({folder, id, files, loose});
   }
   resetScores();
+  busy(null);
   $('#drop').classList.add('hidden');
   $('#work').classList.remove('hidden');
   render();
+  if (!roster().length && unmatched.some(u => newNameFor(u))) openNewClass();
 }
 
 function cleanup(){
@@ -479,14 +528,48 @@ function renderOut(){
   const names = roster();
   $('#outList').textContent = names.map(n => `${(scores[n] ?? '').toString().padStart(5)}   ${n}`).join('\n');
 }
+// Name a new student gets when added from an unmatched folder (null for files with no student info)
+function newNameFor(u){ return u.id && !u.loose ? prettyName(u.folder.replace(/_\d+$/,'')) : null; }
+// Put a name into the current class in alphabetical order. Returns true if it was new.
+function addToClass(nm){
+  const r = rosters[$('#period').value]; if (!r) return false;
+  if (r.includes(nm)) return false;
+  let at = r.findIndex(x => x.localeCompare(nm) > 0); if (at < 0) at = r.length;
+  r.splice(at, 0, nm); return true;
+}
+function assignUnm(u, name){
+  const prior = subs.get(name);
+  if (prior) prior.files.push(...u.files); else subs.set(name, {folder: u.folder, id: u.id, files: u.files});
+  if (u.id) idMap[u.id] = name;
+  const i = unmatched.indexOf(u); if (i >= 0) unmatched.splice(i, 1);
+  edited.delete(name); scores[name] = String(maxPts());
+}
+const picked = new Set();   // unmatched rows with their box checked
+function updateUnmBar(){
+  for (const u of [...picked]) if (!unmatched.includes(u)) picked.delete(u);
+  const n = picked.size;
+  $('#unmCount').textContent = n ? `${n} checked` : '';
+  $('#unmAdd').disabled = !n; $('#unmIgnore').disabled = !n;
+  $('#unmAll').checked = n > 0 && n === unmatched.length;
+  $('#unmAll').indeterminate = n > 0 && n < unmatched.length;
+  $('#unmAdd').textContent = $('#period').value && rosters[$('#period').value] ? 'Add checked students to this class' : 'Start a class with the checked students…';
+}
 function renderUnmatched(){
   const p = $('#unmPanel'), list = $('#unmList');
   p.classList.toggle('hidden', !unmatched.length);
   list.innerHTML = '';
-  const free = roster().filter(n => !subs.has(n));
-  const taken = roster().filter(n => subs.has(n));
-  unmatched.forEach((u, ui) => {
-    const row = document.createElement('div'); row.className = 'unm-row';
+  const names = roster();
+  const free = names.filter(n => !subs.has(n));
+  const taken = names.filter(n => subs.has(n));
+  // Looks like a different class (nothing matched): offer to start one from this assignment
+  const looksNew = unmatched.filter(u => newNameFor(u)).length >= 3 && subs.size === 0;
+  $('#unmNew').classList.toggle('hidden', !looksNew);
+  $('#unmNewMsg').textContent = names.length ? `None of these students are in ${$('#period').value}. Is this a different class?` : 'You don’t have a class yet.';
+  unmatched.forEach(u => {
+    const row = document.createElement('div'); row.className = 'unm-row' + (picked.has(u) ? ' picked' : '');
+    const box = document.createElement('input'); box.type = 'checkbox'; box.className = 'unm-pick'; box.checked = picked.has(u);
+    box.title = 'Check to add or ignore several at once';
+    box.onchange = () => { box.checked ? picked.add(u) : picked.delete(u); row.classList.toggle('picked', box.checked); updateUnmBar(); };
     const thumbs = document.createElement('div'); thumbs.className = 'unm-thumbs';
     u.files.forEach(f => {
       const t = document.createElement('div'); t.className = 'unm-thumb'; t.title = 'Click to open full size';
@@ -496,33 +579,78 @@ function renderUnmatched(){
     });
     const info = document.createElement('div'); info.className = 'unm-info';
     info.innerHTML = `<code>${esc(u.folder)}</code><div class="hint">${u.files.length} file${u.files.length>1?'s':''} · in zip as: ${esc(u.files[0].path)}</div>`;
-    row.append(thumbs, info);
+    row.append(box, thumbs, info);
+    const nm = newNameFor(u);
     const sel = document.createElement('select');
     sel.innerHTML = '<option value="">Choose student…</option>' + free.map(n => `<option>${esc(n)}</option>`).join('')
       + (taken.length ? '<optgroup label="Already has files (adds to them)">' + taken.map(n => `<option>${esc(n)}</option>`).join('') + '</optgroup>' : '')
-      + (u.id && !u.loose ? `<option value="__new__">+ Add ${esc(prettyName(u.folder.replace(/_\d+$/,'')))} to this class</option>` : '');
+      + (nm && names.length ? `<option value="__new__">+ Add ${esc(nm)} to this class</option>` : '');
     sel.onchange = () => {
       if (!sel.value) return;
-      if (sel.value === '__new__'){
-        const nm = prettyName(u.folder.replace(/_\d+$/,''));
-        const r = rosters[$('#period').value];
-        if (!r.includes(nm)){
-          let at = r.findIndex(x => x.localeCompare(nm) > 0); if (at < 0) at = r.length;
-          r.splice(at, 0, nm); store.set('hc.rosters', rosters);
-          toast(`Added ${nm}. Check that the gradebook order still matches.`);
-        }
-        const opt = document.createElement('option'); opt.value = nm; sel.appendChild(opt); sel.value = nm;
-      }
-      const prior = subs.get(sel.value);
-      if (prior) prior.files.push(...u.files); else subs.set(sel.value, {folder: u.folder, id: u.id, files: u.files});
-      if (u.id){ idMap[u.id] = sel.value; store.set('hc.idmap', idMap); }
-      unmatched.splice(ui, 1); edited.delete(sel.value); scores[sel.value] = String(maxPts()); render();
+      let who = sel.value;
+      if (who === '__new__'){ who = nm; if (addToClass(nm)){ store.set('hc.rosters', rosters); toast(`Added ${nm}. Check that the gradebook order still matches.`); } }
+      assignUnm(u, who); store.set('hc.idmap', idMap); render();
     };
     const skip = document.createElement('button'); skip.textContent = 'Ignore';
-    skip.onclick = () => { unmatched.splice(ui, 1); render(); };
+    skip.onclick = () => { unmatched.splice(unmatched.indexOf(u), 1); render(); };
     row.append(sel, skip); list.appendChild(row);
   });
+  updateUnmBar();
 }
+$('#unmAll').onchange = e => { picked.clear(); if (e.target.checked) unmatched.forEach(u => picked.add(u)); renderUnmatched(); };
+$('#unmIgnore').onclick = () => {
+  const n = picked.size;
+  unmatched = unmatched.filter(u => !picked.has(u)); picked.clear(); render();
+  toast(`Ignored ${n} file${n>1?'s':''}`);
+};
+$('#unmAdd').onclick = () => {
+  if (!rosters[$('#period').value]){ openNewClass([...picked]); return; }
+  let added = 0, moved = 0, noName = 0;
+  for (const u of unmatched.filter(u => picked.has(u))){
+    const nm = newNameFor(u);
+    if (!nm){ noName++; continue; }
+    if (addToClass(nm)) added++;
+    assignUnm(u, nm); moved++;
+  }
+  store.set('hc.rosters', rosters); store.set('hc.idmap', idMap);
+  picked.clear(); render();
+  toast(`Added ${added} student${added===1?'':'s'} to ${$('#period').value}` + (moved > added ? ` (${moved - added} already there)` : '')
+    + (noName ? `. ${noName} file${noName>1?'s have':' has'} no student name: pick those by hand.` : '. Check that the gradebook order still matches.'));
+};
+
+// ---------- new class straight from an assignment ----------
+let ncFrom = null;   // the unmatched rows the class is made from (null = everyone in this assignment)
+function ncStudents(){
+  const groups = ncFrom || [...subs.values(), ...unmatched];
+  const byId = new Map();
+  for (const g of groups){ const nm = newNameFor(g); if (nm) byId.set(g.id, nm); }
+  return byId;
+}
+function openNewClass(from = null){
+  ncFrom = from;
+  const n = new Set(ncStudents().values()).size;
+  if (!n){ toast('None of these have a student name to start a class from'); return; }
+  $('#ncMsg').textContent = `This will make a class of the ${n} student${n>1?'s':''} ${from ? 'you checked' : 'in this assignment'}, in alphabetical order.`;
+  $('#ncName').value = '';
+  $('#ncDlg').showModal(); $('#ncName').focus();
+}
+$('#unmNewBtn').onclick = () => openNewClass();
+$('#ncCancel').onclick = () => $('#ncDlg').close();
+$('#ncName').onkeydown = e => { if (e.key === 'Enter') $('#ncSave').click(); };
+$('#ncSave').onclick = () => {
+  const name = $('#ncName').value.trim();
+  if (!name){ toast('Give the class a name'); return; }
+  if (rosters[name]){ toast(`There’s already a class called ${name}. Pick another name.`); return; }
+  const byId = ncStudents();
+  const list = [...new Set(byId.values())].sort((a, b) => a.localeCompare(b));
+  rosters[name] = list; store.set('hc.rosters', rosters);
+  for (const [id, nm] of byId) idMap[id] = nm;
+  store.set('hc.idmap', idMap);
+  settings.period = name; fillPeriods(); saveSettings();
+  $('#ncDlg').close(); picked.clear();
+  rematch();
+  toast(`Made ${name} with ${list.length} students. Add the rest as they turn things in.`);
+};
 
 // ---------- lightbox ----------
 function openLb(i){ lbIndex = i; $('#lb').classList.remove('hidden'); document.body.style.overflow='hidden'; fillLb(); }
@@ -625,7 +753,7 @@ $('#rSave').onclick = () => {
     for (const [id, n] of Object.entries(pendingIds)) if (list.includes(n)) idMap[id] = n;
     store.set('hc.idmap', idMap); pendingIds = null;
   }
-  settings.period = name; saveSettings(); fillPeriods(); fillRosterDlg(name);
+  settings.period = name; fillPeriods(); saveSettings(); fillRosterDlg(name);
   toast(`Saved ${list.length} students in ${name}`);
   if (subs.size || unmatched.length) rematch();
 };
@@ -700,8 +828,14 @@ let pendingZip = null;
 if (window.opener && /[?&]oncampus=/.test(location.search)){
   let gotZip = false;
   $('#drop strong').textContent = 'Getting the files from OnCampus…';
+  busy('Waiting for the OnCampus tab…');
   window.addEventListener('message', e => {
     if (!/^https:\/\/[a-z0-9-]+\.myschoolapp\.com$/i.test(e.origin)) return;
+    if (e.data && e.data.type === 'hc-status' && !gotZip){
+      const t = String(e.data.text || '').slice(0, 300);
+      if (t) busy(t, {err: /^(Could not|Stopped)/.test(t)});
+      return;
+    }
     if (!e.data || e.data.type !== 'hc-zip' || !(e.data.blob instanceof Blob)) return;
     gotZip = true;
     $('#drop strong').textContent = 'Drop the OnCampus “Download all files” zip here';
@@ -723,7 +857,7 @@ $('#maxPts').value = settings.max ?? 10;
 $('#missVal').value = settings.miss ?? '0';
 $('#size').value = settings.size ?? 300;
 document.documentElement.style.setProperty('--tile', $('#size').value + 'px');
-if (!Object.keys(rosters).length) setTimeout(() => { fillRosterDlg(); $('#rosterDlg').showModal(); }, 300);
+if (!Object.keys(rosters).length && !/[?&]oncampus=/.test(location.search)) setTimeout(() => { fillRosterDlg(); $('#rosterDlg').showModal(); }, 300);
 </script>
 </body>
 </html>

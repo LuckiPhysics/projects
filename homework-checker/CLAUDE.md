@@ -1,7 +1,7 @@
 # Homework Checker — handoff for Claude Code
 
 **Owner:** M. Lucki, Science Department (high school physics teacher, not a developer: explain changes in plain language).
-**Current version:** 1.7 (2026-12-04: added the OnCampus bookmark). Built in Claude Cowork; this file is the handoff.
+**Current version:** 1.8 (2026-12-16: live progress on the Homework Checker tab while the bookmark works; checkboxes to add/ignore several unmatched students at once; start a class straight from an assignment. 1.7 added the OnCampus bookmark). Built in Claude Cowork; this file is the handoff.
 
 ## What it is
 A single HTML page the teacher opens on his school Windows 11 laptop (Chrome/Edge). He downloads an assignment's
@@ -62,6 +62,11 @@ first word of first name); (3) loose match (last name prefix + first-name prefix
 If nothing matches, the file or folder goes to the **unmatched panel**: each file is its own row with clickable thumbnails, a dropdown
 (free students, students who already have files where picking adds to them, and "+ Add [name] to this class"), and Ignore.
 Assigning remembers the ID in `idMap`. Files with no student info are never grouped together (that was a real bug).
+**Bulk (v1.8):** each unmatched row has a checkbox (`picked` Set); "Add checked students to this class" adds each under `newNameFor(u)`
+(`prettyName` of the folder) in alphabetical order (`addToClass`) and assigns it (`assignUnm`); rows with no student name are skipped.
+"Ignore checked" drops them. **No roster is no longer a blocker:** `loadZip` loads anyway (everyone unmatched) and opens `#ncDlg`
+("New class from this assignment"), which makes a class from every named folder, saves the IDs and switches to it. The same dialog is offered
+in the panel when nothing matched (probably a different class). The roster dialog no longer pops up on first run when opened by the bookmark.
 
 **Rosters:** made with "Build from an assignment zip…" (reads folder names, makes "Last, First" by splitting before the last capital
 letter, saves the IDs on Save) or by pasting names. **Roster order = paste order into the gradebook**, so order matters a lot.
@@ -87,7 +92,11 @@ Homework files are never stored; blob URLs are revoked on the next load.
 - It opens `https://luckiphysics.github.io/projects/homework-checker/?oncampus=<time>` in a tab named `hwchecker`. The page pings
   `hc-ready` to its opener; the bookmark answers with `{type:'hc-zip', name, blob}` via postMessage. The page accepts only from
   `https://*.myschoolapp.com`. No network calls from the checker. Rosters on the github.io copy are separate (Export/Import).
-- A zip that arrives with no roster is kept in `pendingZip` and loads when the roster dialog closes.
+- A zip that arrives with no roster loads anyway and offers to start a class from it (`pendingZip` is now unused but harmless).
+- **Progress (v1.8):** OnCampus can take a minute or more to build the zip before sending a byte, and the checker tab takes focus, so the
+  teacher thought it had broken. The bookmark now forwards every status line to the checker as `{type:'hc-status', text}` (once it has
+  seen `hc-ready`), with a running clock while OnCampus packs the zip. The checker shows it in `#dropStatus` (`busy()`), and `loadZip`
+  shows "Opening files… n of N" for any zip, dragged or sent. Messages starting "Could not" / "Stopped" show as errors (no spinner).
 - `npm test` covers it with a fake OnCampus page (location, iframe and manual-click variants), all network blocked.
 - Not yet verified on the real OnCampus site as of 2026-12-04.
 
