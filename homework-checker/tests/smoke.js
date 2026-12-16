@@ -15,6 +15,15 @@ const zip = n => path.join(__dirname, 'out', n);
     await p.setInputFiles('#zipInput', zip(z)); await p.waitForTimeout(4000);
     const sum = (await p.textContent('.summary')).replace(/\s+/g, ' ');
     check(/5 turned in/.test(sum) && /0 missing/.test(sum), `${z}: all matched -> ${sum.trim()}`);
+    if (z === 'normal.zip') {   // a 2-page PDF gets one small picture per page; clicking page 2 shows it in the tile
+      const bob = p.locator('.tile[data-name="Smith, Bobby"]'), mar = p.locator('.tile[data-name$="Maria"]');
+      await p.waitForTimeout(1500);
+      const nb = await bob.locator('.strip:not(.hidden) .mini').count(), nm = await mar.locator('.strip:not(.hidden) .mini').count();
+      await bob.locator('.mini').nth(1).click(); await p.waitForTimeout(800);
+      const cur = await bob.locator('.mini.cur').getAttribute('title'), thumb = await bob.locator('.mini canvas').count();
+      check(nb === 2 && nm === 2 && /page 2/.test(cur) && thumb === 2 && await bob.locator('.prev canvas').count() === 1,
+        `PDF pages in strip: Bobby ${nb} (${thumb} drawn), Maria ${nm}, current "${cur}"`);
+    }
     await p.close();
   }
   // No class yet: the zip still opens and offers to start a class from it

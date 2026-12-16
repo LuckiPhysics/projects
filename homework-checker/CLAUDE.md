@@ -1,7 +1,7 @@
 # Homework Checker — handoff for Claude Code
 
 **Owner:** M. Lucki, Science Department (high school physics teacher, not a developer: explain changes in plain language).
-**Current version:** 1.8 (2026-12-16: live progress on the Homework Checker tab while the bookmark works; checkboxes to add/ignore several unmatched students at once; start a class straight from an assignment. 1.7 added the OnCampus bookmark). Built in Claude Cowork; this file is the handoff.
+**Current version:** 1.8 (2026-12-16: live progress on the Homework Checker tab while the bookmark works; checkboxes to add/ignore several unmatched students at once; start a class straight from an assignment; every PDF page gets its own picture in the strip under the tile. 1.7 added the OnCampus bookmark). Built in Claude Cowork; this file is the handoff.
 
 ## What it is
 A single HTML page the teacher opens on his school Windows 11 laptop (Chrome/Edge). He downloads an assignment's
@@ -70,6 +70,10 @@ in the panel when nothing matched (probably a different class). The roster dialo
 
 **Rosters:** made with "Build from an assignment zip…" (reads folder names, makes "Last, First" by splitting before the last capital
 letter, saves the IDs on Save) or by pasting names. **Roster order = paste order into the gradebook**, so order matters a lot.
+
+**Tile strip (v1.8):** one small picture per photo and one per PDF page (`addMini` in `render`, page thumbnails drawn by `pdfThumb` at
+120px on a low-priority queue that waits for the main preview queue). Clicking one calls `previewInto(holder, f, W, null, page)`.
+The strip shows only when there are 2+ pictures.
 
 ## Storage (localStorage, wrapped in try/catch via `store`)
 `hc.rosters` {class: [names]}, `hc.idmap` {id: name}, `hc.settings`, `hc.lastBackup`. One browser and one origin only.

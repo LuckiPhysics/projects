@@ -435,19 +435,27 @@ function ensureImage(f){
   }
   return f.converting;
 }
-function previewInto(el, f, width, badgeEl){
+function previewInto(el, f, width, badgeEl, page = 1){
   if (f.kind === 'heic'){
     el.innerHTML = '<div class="ph">Converting iPad photo…</div>';
-    ensureImage(f).then(() => previewInto(el, f, width, badgeEl));
+    ensureImage(f).then(() => previewInto(el, f, width, badgeEl, page));
     return;
   }
   el.innerHTML = '';
   if (f.kind === 'img'){ const im = new Image(); im.src = f.url; im.loading = 'lazy'; el.appendChild(im); }
   else if (f.kind === 'pdf'){
     const c = document.createElement('canvas'); el.appendChild(c);
-    renderPdfPage(f, 1, width, c).then(n => { if (badgeEl && n > 1) { badgeEl.textContent = n + ' pages'; badgeEl.classList.remove('hidden'); } });
+    renderPdfPage(f, page, width, c).then(n => { if (badgeEl && n > 1) { badgeEl.textContent = n + ' pages'; badgeEl.classList.remove('hidden'); } });
   }
   else el.innerHTML = `<div class="ph">${f.failed ? 'Could not convert this photo' : 'No preview'}<br><small>${esc(f.name)}</small></div>`;
+}
+// Small page pictures for the strip under a tile. They wait until the big previews are drawn.
+let thumbQueue = Promise.resolve();
+function pdfThumb(f, page, mini){
+  thumbQueue = thumbQueue.then(() => queue).then(() => {
+    const c = document.createElement('canvas');
+    return renderPdfPage(f, page, 120, c).then(ok => { if (ok){ mini.textContent = ''; mini.appendChild(c); } });
+  }).catch(() => {});
 }
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
@@ -469,25 +477,43 @@ function render(){
     const stLabel = st === 'edited' ? `<span class="st edit">Edited</span>` : s ? `<span class="st ok">Turned in</span>` : `<span class="st bad">Missing</span>`;
     t.innerHTML = `<div class="th"><span class="nm" title="${esc(n)}">${esc(n)}</span>${stLabel}</div>
       <div class="prev">${s ? '' : '<div class="ph">Nothing uploaded</div>'}<span class="badge hidden"></span></div>
-      ${s && s.files.length > 1 ? '<div class="strip"></div>' : ''}
+      ${s ? '<div class="strip hidden"></div>' : ''}
       <div class="sc"><input type="number" step="any" value="${esc(scores[n] ?? '')}"><button data-v="full">Full</button><button data-v="half">Half</button><button data-v="0">0</button><span class="sp"></span></div>`;
     const prev = t.querySelector('.prev'), badge = t.querySelector('.badge');
     if (s){
       const holder = document.createElement('div'); holder.style.cssText = 'width:100%;height:100%;display:flex;align-items:center;justify-content:center';
       prev.prepend(holder);
-      previewInto(holder, s.files[0], Math.max(tileW*1.5, 450), badge);
-      if (s.files.length > 1){
-        badge.textContent = s.files.length + ' files'; badge.classList.remove('hidden');
-        const strip = t.querySelector('.strip');
-        s.files.forEach((f, fi) => {
-          const m = document.createElement('div'); m.className = 'mini' + (fi === 0 ? ' cur' : ''); m.title = f.name;
-          if (f.kind === 'img'){ const im = new Image(); im.src = f.url; im.loading='lazy'; m.appendChild(im); }
-          else if (f.kind === 'heic'){ m.textContent = 'HEIC'; ensureImage(f).then(ok => { if (ok){ m.textContent=''; const im = new Image(); im.src = f.url; m.appendChild(im); } }); }
-          else m.textContent = f.kind.toUpperCase();
-          m.onclick = () => { strip.querySelectorAll('.mini').forEach(x => x.classList.remove('cur')); m.classList.add('cur'); previewInto(holder, f, Math.max(tileW*1.5,450), null); };
-          strip.appendChild(m);
-        });
-      }
+      const W = Math.max(tileW*1.5, 450);
+      previewInto(holder, s.files[0], W, s.files.length === 1 ? badge : null);
+      if (s.files.length > 1){ badge.textContent = s.files.length + ' files'; badge.classList.remove('hidden'); }
+      // Strip of small pictures: one per photo, and one per page of each PDF. Click one to show it above.
+      const strip = t.querySelector('.strip');
+      let views = 0;
+      const addMini = (slot, f, page, title) => {
+        const m = document.createElement('div'); m.className = 'mini'; m.title = title;
+        if (f === s.files[0] && page === 1) m.classList.add('cur');
+        m.onclick = () => { strip.querySelectorAll('.mini').forEach(x => x.classList.remove('cur')); m.classList.add('cur'); previewInto(holder, f, W, null, page); };
+        slot.appendChild(m);
+        if (++views > 1) strip.classList.remove('hidden');
+        return m;
+      };
+      s.files.forEach(f => {
+        const slot = document.createElement('span'); slot.style.display = 'contents'; strip.appendChild(slot);   // keeps file order while PDFs open
+        if (f.kind === 'pdf'){
+          getPdf(f).then(pdf => {
+            for (let p = 1; p <= pdf.numPages; p++){
+              const m = addMini(slot, f, p, pdf.numPages > 1 ? `${f.name} · page ${p}` : f.name);
+              m.textContent = pdf.numPages > 1 ? 'p. ' + p : 'PDF';
+              pdfThumb(f, p, m);
+            }
+          }).catch(() => { addMini(slot, f, 1, f.name).textContent = 'PDF'; });
+          return;
+        }
+        const m = addMini(slot, f, 1, f.name);
+        if (f.kind === 'img'){ const im = new Image(); im.src = f.url; im.loading='lazy'; m.appendChild(im); }
+        else if (f.kind === 'heic'){ m.textContent = 'HEIC'; ensureImage(f).then(ok => { if (ok){ m.textContent=''; const im = new Image(); im.src = f.url; m.appendChild(im); } }); }
+        else m.textContent = f.kind.toUpperCase();
+      });
       prev.onclick = () => openLb(i);
     }
     const inp = t.querySelector('.sc input');
