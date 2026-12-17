@@ -46,6 +46,7 @@ nav button[aria-current="true"]{color:var(--ink);border-bottom-color:var(--gold)
 .badge{display:inline-block;min-width:1.4em;padding:0 .35em;margin-left:4px;border-radius:9px;background:var(--maroon);color:var(--surface);font-size:.8rem;text-align:center}
 main{max-width:760px;margin:0 auto;padding:18px 16px 24px}
 footer{max-width:760px;margin:0 auto;padding:16px 16px 80px;border-top:1px solid var(--line);color:var(--muted);font-size:.85rem;text-align:center}
+#ver{margin-top:4px;font-size:.8rem}
 h2{font-size:1.05rem;margin:28px 0 10px}
 h2:first-child{margin-top:4px}
 .hint{color:var(--muted);font-size:.92rem;margin:0 0 12px}
@@ -264,7 +265,7 @@ details.thanks > summary{font-size:1rem}
 </header>
 <p class="intro">A demo school with two departments. Science uses the real schedule with disguised names; Math is made up. Switch who you’re viewing as to see a teacher, a department chair, or the principal’s office. Nothing here sends real email: Emails sent shows what would have gone out, and Send today’s digest shows everyone’s morning email.</p>
 <main id="view"><p class="hint">Loading…</p></main>
-<footer>Created by M. Lucki, Science Department. Built with Claude. AMDG</footer>
+<footer>Created by M. Lucki, Science Department. Built with Claude. AMDG<div id="ver"></div></footer>
 <div class="mailpanel" id="mailpanel"><div class="mailbox"><div class="mailhead"><b>Emails the app would have sent</b><button id="mailclose">Close</button></div><div id="maillist"></div></div></div>
 <div id="toast" role="status"></div>
 
@@ -309,12 +310,18 @@ var LockService={getScriptLock:function(){return{waitLock:function(){},tryLock:f
 
 /** @OnlyCurrentDoc */
 // Sub Coverage Tracker, created by M. Lucki (built with Claude)
+// Version: Dec 16, 2026 (must match APP_VERSION below and PAGE_VERSION in Index.html)
 /**
  * Google Apps Script, bound to a Google Sheet. See SETUP.md and TESTING.md.
  *
  * Tabs you edit:   Schedule tabs (pasted, one per department: "Schedule - Science"), Roster, Calendar, Settings
  * Tabs the app writes: Slots, Signups (people covering, and people offering to), Outbox (emails waiting for the morning update), Payroll YYYY-MM (reports)
  */
+
+// The version shows at the bottom of the app. Every time Code.gs or Index.html changes, update the
+// date here, on line 3 above, and in Index.html (top comment and PAGE_VERSION) so all four match.
+// If someone pastes only one of the two files, the app's footer says the two don't match.
+const APP_VERSION = 'Dec 16, 2026';
 
 const CONFIG = {
   SCHEDULE_PREFIX: 'Schedule',   // tabs named "Schedule" or "Schedule - <Department>"
@@ -403,7 +410,7 @@ function onOpen() {
 // The page is sent with its data already inside, so opening the app is one trip to Google, not two.
 function doGet(e) {
   const p = (e && e.parameter) || {};
-  let boot = { claim: p.claim ? { slot: String(p.claim), kind: String(p.kind || 'Full') } : null, pick: p.pick ? String(p.pick) : null };
+  let boot = { version: APP_VERSION, claim: p.claim ? { slot: String(p.claim), kind: String(p.kind || 'Full') } : null, pick: p.pick ? String(p.pick) : null };
   // An email button only needs that one period, so it skips building the whole app's data.
   // The rest loads in the background while the teacher reads the confirm screen.
   try { if (boot.claim) boot.claimData = getClaimData(boot.claim.slot); else boot.data = getAppData(); }
@@ -1267,7 +1274,7 @@ function getAppData_() {
 
   const out = {
     me: { name: me.name, email, subject: me.subject, dept: me.dept, admin: who.admin, master: who.master, noSchedule: !!me.noSchedule },
-    today, since: cfg.since, calendar, myClasses: classesOf_(me), open, requests, thanks, out: outVisible ? outToday : null, board
+    version: APP_VERSION, today, since: cfg.since, calendar, myClasses: classesOf_(me), open, requests, thanks, out: outVisible ? outToday : null, board
   };
   if (who.admin) {
     out.admin = {
@@ -2109,9 +2116,20 @@ Object.defineProperty(google.script,'run',{get:function(){
 </script>
 <script>
 
+// Version of this page. Keep it the same as APP_VERSION in Code.gs (see the note there).
+const PAGE_VERSION='Dec 16, 2026';
+// Footer: "Version Dec 16, 2026". If the page and the code are from different versions (only one file
+// was pasted in), say so plainly, so whoever deploys knows to paste both and deploy a new version.
+function showVersion(codeVersion){
+  const el=document.getElementById('ver'); if(!el) return;
+  el.textContent=!codeVersion||codeVersion===PAGE_VERSION ? 'Version '+PAGE_VERSION
+    : 'Version: page '+PAGE_VERSION+', code '+codeVersion+'. These should match: paste in both files and deploy a new version.';
+}
+showVersion('');
 let MONTH='', MDATA=null, MDAY='', MSORT='teacher';
 let ATAB='needs', COVERS=null, COVOPEN={}; // Admin's own tabs; each teacher's covers (Records), loaded when opened
 let FIX=null; // Calendar: changing who covered a past period {id, split, full, first, second, people, saving}
+let BOOTVER=''; // the code's version, sent with the page
 let CD=null; // email-button page: just the one period, until the whole app has loaded behind it
 let D=null, TAB='home', REPORT=null, REPORT_MONTH='', OPENVIEW='list', DAYFILTER='', VIEWDEPT='All', CLAIM=null;
 let VNOTE={}, FREE={}, PICK=null; // notes typed when offering; who's free (request form); a Pick link from an email
@@ -2696,6 +2714,7 @@ function viewPick(){
 }
 
 function render(){
+  showVersion((D&&D.version)||(CD&&CD.version)||BOOTVER);
   if(!D&&CD){
     document.getElementById('who').textContent=CD.me.name+(CD.me.dept?', '+CD.me.dept:'');
     document.getElementById('nav').innerHTML='';
@@ -2725,6 +2744,7 @@ function start(){
   let boot=null;
   try{ const el=document.getElementById('boot'); boot=el&&el.textContent.trim()&&!/^<\?/.test(el.textContent.trim())?JSON.parse(el.textContent):null; }catch(e){ boot=null; }
   if(boot){
+    BOOTVER=boot.version||'';
     if(boot.claim) CLAIM=boot.claim;
     if(boot.pick) PICK=boot.pick;
     if(boot.claimData){
