@@ -1548,7 +1548,7 @@ function createRequest(req) {
       const day = cal[date] || d.day;
       // One date is one kind of day, across this request and any earlier ones
       const before = dayOn[date] || (st.slots.find(s => live_(s) && s.requester === target.email && s.date === date) || {}).day;
-      if (before && before !== day) throw new Error('You already asked for ' + niceDate_(date) + ' as a ' + dayText_(before) + '. One date can’t be both ' + dayText_(before) + ' and ' + dayText_(day) + '.');
+      if (before && before !== day) throw new Error('You already asked for ' + niceDate_(date) + ' as a ' + dayText_(before) + ', so it can’t also be a ' + dayText_(day) + '.');
       dayOn[date] = day;
       if (day === 'No school') throw new Error(niceDate_(date) + ' is marked as no school on the calendar.');
       if (!cal[date] && !CONFIG.DAYS[day]) throw new Error('Pick Maroon or Gold for ' + niceDate_(date) + '.');
@@ -3280,7 +3280,7 @@ function demoClear(){REPORT=null;DAYFILTER='';CLAIM=CLAIM||null;RQ={forEmail:'',
   var fp=document.getElementById('formpanel');
   document.getElementById('formclose').addEventListener('click',function(){fp.classList.remove('open');});
   document.addEventListener('click',function(e){
-    var a=e.target.closest&&e.target.closest('a.officeform'); if(!a) return;
+    var a=e.target.closest&&e.target.closest('a.officeform'); if(!a||a.getAttribute('href').indexOf('forms.example')<0) return;
     e.preventDefault();
     var names={first:'Faculty Member First Name',last:'Faculty Member Last Name',dept:'Department',date:'Day out of School',cycle:'Cycle Day',out:'Period(s) out of the Building',subs:'Period(s) subs needed',notes:'Notes / Comments'};
     var f=settings_().officeFields, byEntry={}; Object.keys(f).forEach(function(k){byEntry[f[k]]=k;});
