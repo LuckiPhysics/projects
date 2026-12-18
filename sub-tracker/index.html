@@ -116,6 +116,32 @@ textarea{min-height:70px;resize:vertical}
 .seg button[aria-pressed="true"]{background:var(--ink);color:var(--surface);font-weight:700}
 .dayblock{border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:14px;background:var(--bg)}
 .dayhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+/* Request form: date box and the two-month calendar under it */
+input.datebox{max-width:220px}
+.outp{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.outp button{min-width:52px}
+.outp button[aria-pressed="true"]{background:var(--ink);color:var(--surface);font-weight:700}
+.absday{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:16px 0 8px}
+.absday .meta{margin:0}
+a.button{display:inline-block;padding:8px 14px;border:1px solid var(--maroon);border-radius:6px;color:var(--maroon);font-weight:700;text-decoration:none;background:var(--surface)}
+.dgroup .outline{font-size:.85rem;color:var(--muted);margin:2px 0 6px}
+.dateline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pick{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:0 0 14px}
+.pickbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.pickbar .hint{margin:0}
+.pickmonths{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px 22px}
+.pickmonth h3{font-size:.95rem;margin:0 0 6px;text-align:center}
+.pickgrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px}
+.pickgrid .wd{font-size:.75rem;color:var(--muted);text-align:center;font-weight:700}
+.pickgrid button{position:relative;min-height:40px;padding:4px 2px;border:1px solid var(--line);border-radius:6px;background:var(--surface);font-size:.9rem;line-height:1.1;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.pickgrid button small{font-size:.65rem;font-weight:700;color:var(--muted)}
+.pickgrid button small.maroon{color:var(--maroon)} .pickgrid button small.gold{color:var(--gold)}
+.pickgrid button:disabled{background:var(--bg);color:#B5BAC2;border-color:transparent;cursor:default}
+.pickgrid button.today{border-color:var(--ink)}
+.pickgrid button[aria-pressed="true"]{background:var(--maroon);border-color:var(--maroon);color:var(--surface);font-weight:700}
+.pickgrid button[aria-pressed="true"] small{color:var(--surface)}
+.pickgrid .blank{min-height:40px}
+.picklegend{font-size:.8rem;color:var(--muted);margin:8px 0 0}
 .prow{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px 14px;margin-bottom:8px}
 .prow.on{border-color:var(--maroon);box-shadow:inset 4px 0 0 var(--maroon)}
 .prow .ptoggle{width:100%;text-align:left;border:0;padding:4px 0;min-height:40px;background:none;display:flex;justify-content:space-between;align-items:center}
@@ -268,6 +294,7 @@ details.thanks > summary{font-size:1rem}
 <main id="view"><p class="hint">Loading…</p></main>
 <footer>Created by M. Lucki, Science Department. Built with Claude. AMDG<div id="ver"></div></footer>
 <div class="mailpanel" id="mailpanel"><div class="mailbox"><div class="mailhead"><b>Emails the app would have sent</b><button id="mailclose">Close</button></div><div id="maillist"></div></div></div>
+<div class="mailpanel" id="formpanel"><div class="mailbox"><div class="mailhead"><b>The office form would open with these answers filled in</b><button id="formclose">Close</button></div><div id="formlist" style="padding:12px 16px"></div></div></div>
 <div id="toast" role="status"></div>
 
 
@@ -311,7 +338,7 @@ var LockService={getScriptLock:function(){return{waitLock:function(){},tryLock:f
 
 /** @OnlyCurrentDoc */
 // Sub Coverage Tracker, created by M. Lucki (built with Claude)
-// Version: Dec 17.2, 2026 (must match APP_VERSION below and PAGE_VERSION in Index.html)
+// Version: Dec 18.2, 2026 (must match APP_VERSION below and PAGE_VERSION in Index.html)
 /**
  * Google Apps Script, bound to a Google Sheet. See SETUP.md and TESTING.md.
  *
@@ -322,7 +349,7 @@ var LockService={getScriptLock:function(){return{waitLock:function(){},tryLock:f
 // The version shows at the bottom of the app. Every time Code.gs or Index.html changes, update the
 // date here, on line 3 above, and in Index.html (top comment and PAGE_VERSION) so all four match.
 // If someone pastes only one of the two files, the app's footer says the two don't match.
-const APP_VERSION = 'Dec 17.2, 2026';
+const APP_VERSION = 'Dec 18.2, 2026';
 
 const CONFIG = {
   SCHEDULE_PREFIX: 'Schedule',   // tabs named "Schedule" or "Schedule - <Department>"
@@ -369,8 +396,8 @@ const TABLES = {
   },
   slots: {
     name: 'Slots', text: true,
-    headers: ['Slot ID', 'Request ID', 'Created', 'Requester', 'Date', 'Day', 'Period', 'Class', 'Room', 'Type', 'Notes', 'Status', 'Created By', 'Emailed'],
-    keys: ['id', 'requestId', 'created', 'requester', 'date', 'day', 'period', 'cls', 'room', 'type', 'notes', 'status', 'createdBy', 'emailed']
+    headers: ['Slot ID', 'Request ID', 'Created', 'Requester', 'Date', 'Day', 'Period', 'Class', 'Room', 'Type', 'Notes', 'Status', 'Created By', 'Emailed', 'Out Of Building'],
+    keys: ['id', 'requestId', 'created', 'requester', 'date', 'day', 'period', 'cls', 'room', 'type', 'notes', 'status', 'createdBy', 'emailed', 'out']
   },
   signups: {
     name: 'Signups', text: true,
@@ -398,6 +425,8 @@ const DEFAULT_SETTINGS = [
   ['Show who’s out on Home', '', 'Departments whose Home page lists who’s out on the next school day, for example "Science, Math", or "All". Blank = nobody (off). Chairs can switch their own department on or off in Admin → Settings.'],
   ['Half periods', '', 'Departments where colleagues can offer to cover half a period, for example "Science", or "All". Blank = nobody (off): everyone covers full periods. Chairs can switch their own department on or off in Admin → Settings.'],
   ['Email delivery', 'Daily digest', '"Daily digest" holds personal updates (someone offered to cover your class, you were picked) for one morning email. "Instant" sends each one right away, and new requests too. Anything about today or the next school day always goes out instantly. Anyone can be switched with the Roster’s Emails column.'],
+  ['Office absence form', '', 'Link to the office’s absence form (the Google Form everyone fills out when they’re out). When it and Office form questions are filled in, each absence on Home gets a “Fill out the office form” button that opens the form with the answers the tracker knows already filled in. The teacher checks it, adds the rest and submits it themselves. Blank = no button.'],
+  ['Office form questions', '', 'Which question on the office form is which, as the form’s own codes, for example: first=entry.111; last=entry.222; dept=entry.333; date=entry.444; cycle=entry.555; out=entry.666; subs=entry.777; notes=entry.888. Leave out any the form doesn’t have.'],
   ['Digest hours', '6', 'When the digest goes out, as hours on a 24-hour clock: "6" is about 6 AM, "6, 15" is 6 AM and 3 PM. Rerun Turn on daily emails after changing this.']
 ];
 
@@ -627,10 +656,20 @@ function settings_() {
     boardSize: Number(s['Thanks board size']) || 5,
     outHome: outSetting_(s['Show who’s out on Home']),
     halves: outSetting_(s['Half periods']),
+    officeForm: String(s['Office absence form'] || '').trim(),
+    officeFields: officeFields_(s['Office form questions']),
     emailMode: /instant/i.test(s['Email delivery'] || '') ? 'instant' : 'digest',
     digestHours: String(s['Digest hours'] || '6').split(/[^0-9]+/).filter(x => x !== '').map(Number).filter(h => h >= 0 && h < 24)
   };
   return SETTINGS_;
+}
+
+// "first=entry.1; last=entry.2" → { first: 'entry.1', last: 'entry.2' }
+function officeFields_(v) {
+  const m = {};
+  String(v || '').split(/[;,\n]+/).forEach(x => { const kv = x.split('='); const k = (kv[0] || '').trim().toLowerCase(), e = (kv[1] || '').trim();
+    if (k && /^entry\.\d+$/.test(e)) m[k] = e; });
+  return m;
 }
 
 // "Show who's out on Home": "All", or a list of departments
@@ -967,7 +1006,10 @@ function state_() {
   teachers.forEach(t => { if (t.email && !byEmail[t.email]) byEmail[t.email] = t; });
   slots.forEach(s => {
     if (!live_(s)) return;
-    away[s.date + '|' + s.requester] = true;
+    // away: true for the whole day, or the periods they're out of the building or need a sub
+    const k = s.date + '|' + s.requester, o = outOf_(s);
+    if (o === true || away[k] === true) away[k] = true;
+    else away[k] = (away[k] || []).concat(o, [s.period]).filter((p, i, a) => a.indexOf(p) === i);
     s.signups.forEach(g => { if (g.kind === KINDS.BACKUP) return;
       (commits[s.date + '|' + g.email] = commits[s.date + '|' + g.email] || []).push({ period: s.period, slotId: s.id }); });
   });
@@ -984,7 +1026,28 @@ function remainingKind_(f) { return f.first ? KINDS.SECOND : f.second ? KINDS.FI
 function live_(s) { return s.status !== 'Cancelled'; }
 
 function commitments_(st, email, date) { return (st.commits && st.commits[date + '|' + email]) || []; }
-function isAway_(st, email, date) { return !!(st.away && st.away[date + '|' + email]); }
+// Out of the building (Slots "Out Of Building"): blank or "All day" = the whole day (requests made before
+// Dec 18 had no such column), "In the building" = none, or a list of periods.
+// Returns true (whole day) or an array of periods.
+function outOf_(s) {
+  const v = String(s.out || '').trim();
+  if (!v || /^all/i.test(v)) return true;
+  if (/^in/i.test(v)) return [];
+  return parsePeriods_(v);
+}
+// Out of the building for one person-day, from all their requests that day: true (all day) or periods
+function dayOut_(slots) {
+  let all = false, ps = [];
+  slots.forEach(s => { const o = outOf_(s); if (o === true) all = true; else ps = ps.concat(o); });
+  return all ? true : ps.filter((p, i, a) => a.indexOf(p) === i).sort((a, b) => a - b);
+}
+function outText_(o) { return o === true ? 'All day' : o.length ? o.join(', ') : 'In the building'; }
+// Whole day (no period given), or that period: out of the building, or their own class needs a sub
+function isAway_(st, email, date, p) {
+  const v = st.away && st.away[date + '|' + email];
+  if (!v) return false;
+  return v === true || (p != null && v.indexOf(Number(p)) > -1);
+}
 
 // null if t can't cover the slot, else { tag, note, load }
 // anyDept: admins may assign across departments; everyone else covers within their own.
@@ -993,7 +1056,7 @@ function availability_(st, t, slot, anyDept, light) {
   const p = slot.period, day = slot.day;
   if (!t || !t.active || !t.email || t.noSchedule || t.email === slot.requester) return null;
   if (!anyDept) { const rq = teacherBy_(st, slot.requester); if (rq && rq.dept !== t.dept) return null; }
-  if (isAway_(st, t.email, slot.date)) return null;
+  if (isAway_(st, t.email, slot.date, p)) return null;
   const kind = kind_(t.cells[p]);
   if (kind === 'busy') return null;
   if (commitments_(st, t.email, slot.date).some(c => c.period === p && c.slotId !== slot.id)) return null;
@@ -1265,11 +1328,41 @@ function signupViews_(st, s) {
   return s.signups.map(g => ({ id: g.id, kind: g.kind, name: nameOf_(st, g.email), email: g.email, subject: subjectOf_(st, g.email), dept: deptOf_(st, g.email), assigned: !!g.assignedBy }));
 }
 
+// The office's absence form, opened with what the tracker knows filled in (Settings: Office absence form,
+// Office form questions). Opening it sends nothing: the teacher checks it, adds the rest and submits it.
+// '' when the form isn't set up.
+function officeLink_(st, cfg, t, d) {
+  const f = cfg.officeFields;
+  if (!cfg.officeForm || !Object.keys(f).length) return '';
+  const q = [];
+  const add = (k, v) => { if (f[k] && v !== '' && v != null) q.push(f[k] + '=' + encodeURIComponent(v)); };
+  const nm = officeName_(t.name);
+  add('first', nm.first); add('last', nm.last); add('dept', t.dept); add('date', d.date);
+  add('cycle', CONFIG.DAYS[d.day] ? d.day : 'Other');
+  const o = dayOut_(d.slots);
+  if (o === true) add('out', 'All Day'); else o.forEach(p => add('out', 'Period ' + p));
+  const subs = d.slots.slice().sort((a, b) => a.period - b.period);
+  subs.forEach(s => add('subs', 'Period ' + s.period));
+  // Who's covering, in the office's words: teaching, or non-teaching (supervision)
+  add('notes', subs.filter(s => s.signups.length).map(s => 'Period ' + s.period + ': ' +
+    s.signups.map(g => nameOf_(st, g.email) + (g.kind !== KINDS.FULL ? ' (' + g.kind.toLowerCase() + ')' : '')).join(' and ') +
+    ', ' + (s.type === 'Supervision' ? 'non-teaching' : 'teaching')).join('\n'));
+  const base = cfg.officeForm.replace(/[?#].*$/, '').replace(/\/(edit|formResponse)$/, '/viewform');
+  return base + '?usp=pp_url' + (q.length ? '&' + q.join('&') : '');
+}
+// "Pat Lucki" → Pat / Lucki; "Lucki, Pat" → Pat / Lucki; "Lucki" → (blank) / Lucki
+function officeName_(n) {
+  n = String(n || '').trim();
+  if (n.indexOf(',') > -1) { const p = n.split(','); return { first: p.slice(1).join(',').trim(), last: p[0].trim() }; }
+  const w = n.split(/\s+/);
+  return { first: w.slice(0, -1).join(' '), last: w[w.length - 1] || '' };
+}
+
 function slotView_(st, s, extra) {
   return Object.assign({
     id: s.id, date: s.date, day: s.day, period: s.period, cls: s.cls, room: s.room, type: s.type, notes: s.notes,
     requester: nameOf_(st, s.requester), requesterSubject: subjectOf_(st, s.requester), dept: deptOf_(st, s.requester), fill: s.fill,
-    nudged: hasTag_(s, 'nudge'), halves: slotHalves_(st, s), special: isSpecial_(s.day)
+    nudged: hasTag_(s, 'nudge'), halves: slotHalves_(st, s), special: isSpecial_(s.day), out: outText_(outOf_(s))
   }, extra);
 }
 
@@ -1331,6 +1424,18 @@ function getAppData_() {
   // Your own absences: who's covering, who offered (pick one), and who else is free in your department
   const requests = live.filter(s => s.requester === email)
     .map(s => slotView_(st, s, { signups: signupViews_(st, s), volunteers: volunteerViews_(st, s, tally), candidates: s.fill.filled ? [] : candidates_(st, s, tally) }));
+  // Each day you're out: where you'll be, and a link to the office's form with what the tracker knows filled in
+  const absDays = [];
+  live.filter(s => s.requester === email).forEach(s => {
+    let d = absDays.find(x => x.date === s.date);
+    if (!d) absDays.push(d = { date: s.date, day: s.day, slots: [] });
+    d.slots.push(s);
+  });
+  absDays.forEach(d => {
+    d.out = outText_(dayOut_(d.slots));
+    d.form = officeLink_(st, cfg, me, d);
+    delete d.slots;
+  });
 
   const calendar = {};
   const cal = calendarMap_();
@@ -1387,7 +1492,7 @@ function getAppData_() {
 
   const out = {
     me: { name: me.name, email, subject: me.subject, dept: me.dept, admin: who.admin, master: who.master, noSchedule: !!me.noSchedule },
-    version: APP_VERSION, today, since: cfg.since, calendar, periods, myClasses: classesOf_(me), open, requests, thanks, out: outVisible ? outToday : null, board
+    version: APP_VERSION, today, since: cfg.since, calendar, periods, myClasses: classesOf_(me), open, requests, absDays, thanks, out: outVisible ? outToday : null, board
   };
   if (who.admin) {
     out.admin = {
@@ -1428,19 +1533,33 @@ function createRequest(req) {
       if (!target) throw new Error('That teacher isn’t on the roster.');
       if (!canManage_(st, who, target.email)) throw new Error('Only that department’s admin can request coverage for them.');
     }
-    const cal = calendarMap_();
+    const cal = calendarMap_(), calEnd = Object.keys(cal).sort().pop() || '';
     const days = (req.days || []).filter(d => d && d.slots && d.slots.length);
     if (!days.length) throw new Error('Pick at least one period.');
-    const today = today_(), planned = [], seen = {};
+    const today = today_(), planned = [], seen = {}, dayOn = {};
     days.forEach(d => {
       const date = normDate_(d.date);
       if (!date) throw new Error('Every day needs a date.');
       if (date < today) throw new Error(niceDate_(date) + ' has already passed.');
+      const wd = dateObj_(date).getDay();
+      if (wd === 0 || wd === 6) throw new Error(niceDate_(date) + ' is a weekend.');
+      // A weekday missing from the Calendar tab isn't a school day, unless it's past the calendar's last date
+      if (!cal[date] && date <= calEnd) throw new Error(niceDate_(date) + ' isn’t a school day on the calendar.');
       const day = cal[date] || d.day;
+      // One date is one kind of day, across this request and any earlier ones
+      const before = dayOn[date] || (st.slots.find(s => live_(s) && s.requester === target.email && s.date === date) || {}).day;
+      if (before && before !== day) throw new Error('You already asked for ' + niceDate_(date) + ' as a ' + dayText_(before) + ', so it can’t also be a ' + dayText_(day) + '.');
+      dayOn[date] = day;
       if (day === 'No school') throw new Error(niceDate_(date) + ' is marked as no school on the calendar.');
       if (!cal[date] && !CONFIG.DAYS[day]) throw new Error('Pick Maroon or Gold for ' + niceDate_(date) + '.');
       const meets = periodsFor_(date, day);
       if (!meets.length) throw new Error('The calendar doesn’t say which periods meet on ' + niceDate_(date) + ' (' + day + '). Ask your chair to fill in its Periods column.');
+      // Out of the building: "All day" (the default), "In the building", or the periods they're out
+      let out = 'All day';
+      if (Array.isArray(d.out)) {
+        const ps = d.out.map(Number).filter((p, i, a) => meets.indexOf(p) > -1 && a.indexOf(p) === i).sort((a, b) => meets.indexOf(a) - meets.indexOf(b));
+        out = ps.length ? (ps.length === meets.length ? 'All day' : ps.join(', ')) : 'In the building';
+      } else if (/^in/i.test(String(d.out || ''))) out = 'In the building';
       d.slots.forEach(x => {
         const p = Number(x.period), key = date + '|' + p;
         if (meets.indexOf(p) < 0) throw new Error('Period ' + p + ' doesn’t meet on ' + niceDate_(date) + ' (' + dayText_(day) + ').');
@@ -1460,7 +1579,7 @@ function createRequest(req) {
           if (!availability_(st, t, { id: '', date, day, period: p, requester: target.email }, true)) throw new Error(t.name + ' isn’t free period ' + p + ' on ' + niceDate_(date) + '.');
           cover = t.email;
         }
-        planned.push({ date, day, p, cover, type: x.type === 'Supervision' ? 'Supervision' : 'Teaching', notes: String(x.notes || req.notes || '').slice(0, 500) });
+        planned.push({ date, day, p, cover, out, type: x.type === 'Supervision' ? 'Supervision' : 'Teaching', notes: String(x.notes || req.notes || '').slice(0, 500) });
       });
     });
     const requestId = newId_(), created = nowStr_(), ids = [];
@@ -1469,7 +1588,7 @@ function createRequest(req) {
       ids.push(id);
       return {
         id, requestId, created, requester: target.email, date: x.date, day: x.day, period: x.p,
-        cls: target.cells[x.p].code, room: target.cells[x.p].detail, type: x.type, notes: x.notes, status: 'Open', createdBy: who.email,
+        cls: target.cells[x.p].code, room: target.cells[x.p].detail, type: x.type, notes: x.notes, status: 'Open', createdBy: who.email, out: x.out,
         // Today or the next school day: everyone free is emailed now, so no last call is needed later
         emailed: req.notify && !x.cover && isSoon_(x.date) ? 'posted' : ''
       };
@@ -2180,6 +2299,9 @@ function demoSeed(){
   });
   Object.keys(TABLES).forEach(function(k){table_(TABLES[k]);});
   ensureSettings_();
+  // A made-up office absence form, so the "Fill out the office form" button shows what it would fill in
+  setSetting_('Office absence form','https://forms.example/office-absence/viewform');
+  setSetting_('Office form questions','first=entry.1001; last=entry.1002; dept=entry.1003; date=entry.1004; cycle=entry.1005; out=entry.1006; subs=entry.1007; notes=entry.1008');
   readSchedule_().forEach(function(t){
     var both=function(day){var pr=CONFIG.LUNCH[day]; return kind_(t.cells[pr[0]])==='free'&&kind_(t.cells[pr[1]])==='free';};
     appendRow_(TABLES.roster,{num:t.num,name:t.name,email:demoEmail(t.name),subject:DEMO_SUBJECT_OVERRIDE[t.name]||guessSubjects_(t).subjects,
@@ -2246,7 +2368,7 @@ Object.defineProperty(google.script,'run',{get:function(){
 <script>
 
 // Version of this page. Keep it the same as APP_VERSION in Code.gs (see the note there).
-const PAGE_VERSION='Dec 17.2, 2026';
+const PAGE_VERSION='Dec 18.2, 2026';
 // Footer: "Version Dec 16, 2026". If the page and the code are from different versions (only one file
 // was pasted in), say so plainly, so whoever deploys knows to paste both and deploy a new version.
 function showVersion(codeVersion){
@@ -2532,6 +2654,62 @@ function coverPicker(d,key,sel,p){
       ${home.map(opt).join('')}${away.length?`<optgroup label="Other departments">${away.map(opt).join('')}</optgroup>`:''}</select>`;
 }
 
+// The calendar under the date box: this month and next (school days only, Monday to Friday).
+// Open until a date is picked; "Show calendar" opens it again.
+function calOpen(d){return !d.date||!!d.calOpen;}
+function addMonth(m,n){const [y,mo]=m.split('-').map(Number), t=new Date(y,mo-1+n,1); return t.getFullYear()+'-'+('0'+(t.getMonth()+1)).slice(-2);}
+function datePicker(d,i){
+  const first=D.today.slice(0,7), m=d.calMonth||(d.date&&d.date>=D.today?d.date.slice(0,7):first);
+  const month=mm=>{
+    const [y,mo]=mm.split('-').map(Number), last=new Date(y,mo,0).getDate(), cells=[];
+    for(let n=1;n<=last;n++){
+      const wd=new Date(y,mo-1,n).getDay(); if(wd===0||wd===6) continue;
+      if(!cells.length) for(let k=1;k<wd;k++) cells.push('<span class="blank" aria-hidden="true"></span>');
+      const date=mm+'-'+('0'+n).slice(-2), cal=D.calendar[date], past=date<D.today, off=cal==='No school'||notSchool(date);
+      const tag=!cal||off?'':isRegular(cal)?cal[0]:'S', cls=cal&&isRegular(cal)?cal.toLowerCase():'';
+      const label=fmtDate(date)+(off?', no school':cal?', '+cal+(isRegular(cal)?' day':''):'')+(past?', past':'');
+      cells.push(`<button type="button" data-a="pickdate" data-id="${i}" data-arg="${date}" aria-label="${esc(label)}" aria-pressed="${d.date===date}" class="${date===D.today?'today':''}" ${past||off?'disabled':''}>${n}<small class="${cls}">${tag||'&nbsp;'}</small></button>`);
+    }
+    return `<div class="pickmonth"><h3>${MONTHS[mo-1]} ${y}</h3><div class="pickgrid">${['Mon','Tue','Wed','Thu','Fri'].map(w=>`<span class="wd">${w}</span>`).join('')}${cells.join('')}</div></div>`;
+  };
+  return `<div class="pick"><div class="pickbar">${m>first?btn('‹ Earlier','calmonth',i,addMonth(m,-1),'small'):'<span></span>'}<span class="hint">Tap a day</span>${btn('Later ›','calmonth',i,addMonth(m,1),'small')}</div>
+    <div class="pickmonths">${month(m)}${month(addMonth(m,1))}</div>
+    <p class="picklegend">M = Maroon, G = Gold, S = special day. Greyed out: past or no school.</p></div>`;
+}
+// Out of the building that day, for the office (and in an emergency). "All day" by default. Someone in the
+// building but needing a sub (pulled into a meeting) picks "In the building". Colleagues can still ask them
+// to cover periods they're in the building.
+function outMode(d){return d.out||'all';}
+function outPeriods(d,day){const ps=dayPeriods(day,d.date,D.periods);
+  return d.outP?ps.filter(p=>d.outP.indexOf(p)>-1):ps.filter(p=>d.sel[p]);}
+function outField(d,i,day){
+  const m=outMode(d), ps=dayPeriods(day,d.date,D.periods);
+  let h=`<div class="field" style="margin-top:12px"><label>Out of the building?</label><div class="seg">${[['all','All day'],['some','Some periods'],['in','No, in the building']].map(([k,l])=>`<button data-a="outmode" data-id="${i}" data-arg="${k}" aria-pressed="${m===k}">${l}</button>`).join('')}</div>`;
+  if(m==='some'){const on=outPeriods(d,day);
+    h+=`<div class="outp">${ps.map(p=>`<button data-a="outp" data-id="${i}" data-arg="${p}" aria-pressed="${on.indexOf(p)>-1}">P${p}</button>`).join('')}</div>
+      <p class="hint" style="margin:6px 0 0">Tap every period you’re out of the building, free periods too.</p>`;}
+  if(m==='in') h+=`<p class="hint" style="margin:6px 0 0">For example, pulled into a meeting.</p>`;
+  return h+`</div>`;
+}
+function outValue(d,day){const m=outMode(d); return m==='in'?'In the building':m==='some'?outPeriods(d,day):'All day';}
+
+// Set a request day's date (typed or tapped). Typing a year one digit at a time passes through dates like
+// 0002-01-05; those are ignored, so the box isn't redrawn halfway through typing 2027.
+function setReqDate(d,v){
+  if(v&&Number(v.slice(0,4))<2000) return false;
+  const changed=v!==d.date;
+  d.date=v; if(v) d.calMonth=v.slice(0,7);
+  const c=D.calendar[v];
+  if(c&&c!=='No school'){ if(d.day!==c){d.day=c;d.sel={};d.outP=null;} }
+  else if(changed){d.day='';d.sel={};d.outP=null;}
+  return true;
+}
+// The Calendar tab's last date: a weekday before it that isn't listed isn't a school day.
+// Past it (next year's calendar isn't in yet), the form asks Maroon or Gold.
+function calEnd(){return Object.keys(D.calendar).sort().pop()||'';}
+function isWeekend(date){const w=new Date(date+'T12:00:00').getDay(); return w===0||w===6;}
+function notSchool(date){return !!date&&(isWeekend(date)||(!D.calendar[date]&&date<=calEnd()));}
+
 function viewRequest(){
   let h=`<h2>Request sub coverage</h2><p class="hint">Colleagues who are free can offer to cover, and you pick who covers. If you’ve already arranged someone, choose them below. Requests for today or the next school day are emailed to free colleagues right away.</p>`;
   if(D.admin){
@@ -2546,7 +2724,10 @@ function viewRequest(){
   RQ.days.forEach((d,i)=>{
     const cal=D.calendar[d.date], day=dayOf(d);
     h+=`<div class="dayblock"><div class="dayhead"><b>${RQ.days.length>1?'Day '+(i+1):'Day'}</b>${RQ.days.length>1?btn('Remove day','rmday',i,'','small danger'):''}</div>
-      <div class="field"><label for="d${i}">Date</label><input id="d${i}" type="date" min="${D.today}" value="${esc(d.date)}" data-f="date" data-id="${i}"></div>`;
+      <div class="field"><label for="d${i}">Date</label><div class="dateline"><input id="d${i}" class="datebox" type="date" min="${D.today}" value="${esc(d.date)}" data-f="date" data-id="${i}">${d.date?btn(calOpen(d)?'Hide calendar':'Show calendar','calopen',i,calOpen(d)?'':'1','small'):''}</div></div>`+
+      (calOpen(d)?datePicker(d,i):'');
+    const bad=d.date&&isWeekend(d.date)?'That’s a weekend. Pick a school day.':notSchool(d.date)?'That date isn’t a school day on the calendar. Pick another day.':'';
+    if(bad){h+=`<div class="warn">${bad}</div></div>`;return;}
     if(cal==='No school') h+=`<div class="warn">That date is marked as no school on the calendar.</div>`;
     else if(cal) h+=`<p class="meta" style="margin:-6px 0 12px"><span class="day ${dcls(cal)}">${esc(cal)}</span>${isRegular(cal)?'day, ':''}from the calendar</p>`;
     else if(d.date) h+=`<div class="field"><label>Maroon or Gold?</label><div class="seg">${['Maroon','Gold'].map(x=>`<button data-a="day" data-id="${i}" data-arg="${x}" aria-pressed="${d.day===x}">${x}</button>`).join('')}</div></div>`;
@@ -2563,6 +2744,7 @@ function viewRequest(){
             ${sel.noteOpen||sel.notes?`<input type="text" placeholder="Notes just for this period" value="${esc(sel.notes)}" data-f="pnote" data-id="${key}">`
               :`<div>${btn('Add a note just for this period','pnoteopen',key,'','small quiet')}</div>`}</div>`:''}</div>`;
       }).join('');
+      h+=outField(d,i,day);
     }
     h+=`</div>`;
   });
@@ -2590,6 +2772,18 @@ function absenceCard(s){
     </details></div>`;
 }
 
+// Your absences, a day at a time: where you'll be, and the office's form with what the tracker knows filled in
+function outLabel(o){return o==='All day'?'Out of the building all day':o==='In the building'?'In the building':'Out of the building periods '+o;}
+function absencesByDay(){
+  const days=D.absDays||[];
+  return days.map(a=>`<div class="absday"><div><b>${fmtDate(a.date)}</b> <span class="day ${dcls(a.day)}">${esc(a.day)}</span>
+      <p class="meta">${esc(outLabel(a.out))}</p></div>
+      ${a.form?`<a class="button officeform" href="${esc(a.form)}" target="_blank" rel="noopener">Fill out the office form ↗</a>`:''}</div>`+
+    D.requests.filter(s=>s.date===a.date).map(absenceCard).join('')).join('')+
+    D.requests.filter(s=>!days.some(a=>a.date===s.date)).map(absenceCard).join('')+
+    (days.some(a=>a.form)?`<p class="hint">The office form opens with what the tracker knows filled in. Check it, add your reason and seating charts, and submit it there. Nothing is sent until you press Submit on the form.</p>`:'');
+}
+
 function viewHome(){
   let h='';
   const openN=D.open.filter(s=>!s.mine.length).length;
@@ -2598,7 +2792,7 @@ function viewHome(){
     ${D.me.noSchedule?`<button class="big" data-a="gocal"><b>See open periods</b><span>Every period that still needs a sub</span></button>`
       :`<button class="big" data-a="tab" data-id="open"><b>I can cover a period</b><span>${openN?plural(openN,'open period')+' you could take':'Nothing open in your free periods right now'}</span></button>`}
   </div>`;
-  if(D.requests.length) h+=`<h2>Your absences</h2>`+D.requests.map(absenceCard).join('');
+  if(D.requests.length) h+=`<h2>Your absences</h2>`+absencesByDay();
   const covering=D.open.filter(s=>s.mine.some(m=>!m.offer)), offered=D.open.filter(s=>s.mine.length&&s.mine.every(m=>m.offer));
   if(covering.length) h+=`<h2>You’re covering</h2><ul class="outlist">${covering.map(s=>{const m=s.mine.find(x=>!x.offer);
     return `<li class="${m.saving?'is-saving':''}"><span><b>${fmtDate(s.date)}, period ${s.period}</b>${m.kind!=='Full'?' ('+esc(m.kind.toLowerCase())+')':''}<span class="meta" style="display:block;margin:0">${where(s.cls,s.room)}, for ${esc(s.requester)}</span>${s.notes?`<span class="notes" style="display:block;margin-top:2px">${linkify(s.notes)}</span>`:''}</span>
@@ -2772,6 +2966,12 @@ function viewMonth(){
   if(MDAY&&MDAY.indexOf(MONTH)===0) h+=dayDetail(monthDay(MDAY));
   return h;
 }
+// One person's day from their requests: true = out of the building all day, or the periods they're out
+function personOut(slots){let all=false, ps=[];
+  slots.forEach(s=>{const o=s.out||'All day'; if(o==='All day') all=true; else if(o!=='In the building') ps=ps.concat(o.split(/\D+/).filter(Boolean).map(Number));});
+  return all?true:ps.filter((p,i,a)=>a.indexOf(p)===i).sort((a,b)=>a-b);}
+function outShort(o){return o===true?'Out of the building all day':o.length?'Out of the building P'+o.join(', P'):'In the building';}
+
 function dayDetail(m){
   const past=m.date<MDATA.today, covered=m.slots.length-m.open;
   let h=`<section class="dayview" id="dayview"><h2>${fmtDate(m.date)}${m.day&&m.day!=='No school'?`<span class="day ${dcls(m.day)}">${esc(m.day)}</span>`:''}</h2>`;
@@ -2785,7 +2985,7 @@ function dayDetail(m){
     h+=Object.keys(by).map(k=>by[k]).sort((a,b)=>a.name.localeCompare(b.name)).map(t=>{
       const open=t.slots.filter(s=>!s.fill.filled).length;
       return `<div class="dgroup"><div class="gh"><b>${esc(t.name)}${t.subject?` <span class="meta">(${esc(t.subject)})</span>`:''}</b>${deptTag(t.dept)}
-        <span class="${open?'needs':'ok'}">${open?open+' open':'All covered'}</span></div>
+        <span class="${open?'needs':'ok'}">${open?open+' open':'All covered'}</span></div><div class="outline">${outShort(personOut(t.slots))}</div>
         ${t.slots.map(s=>`<div class="drow"><span class="pn">P${s.period}</span><span>${where(s.cls,s.room)}, ${esc(s.type.toLowerCase())}</span><span class="cov">${coverText(s,past)}${fixBtn(s,m.date)}</span>${fixEditor(s)}</div>`).join('')}</div>`;
     }).join('');
   } else {
@@ -2793,7 +2993,10 @@ function dayDetail(m){
     m.slots.forEach(s=>{if(ps.indexOf(s.period)<0) ps=ps.concat([s.period]);});
     h+=ps.map(p=>{
       const list=m.slots.filter(s=>s.period===p).sort((a,b)=>a.requester.localeCompare(b.requester)), open=list.filter(s=>!s.fill.filled).length;
+      const outNames=[...new Set(m.slots.map(s=>s.requesterEmail))].filter(e=>{const o=personOut(m.slots.filter(s=>s.requesterEmail===e)); return o===true||o.indexOf(p)>-1;})
+        .map(e=>m.slots.find(s=>s.requesterEmail===e).requester).sort();
       return `<div class="dgroup"><div class="gh"><b>Period ${p}</b>${list.length?`<span class="${open?'needs':'ok'}">${list.length===1?'1 class':list.length+' classes'}${open?', '+open+' open':', all covered'}</span>`:''}</div>
+        ${outNames.length?`<div class="outline">Out of the building: ${outNames.map(esc).join(', ')}</div>`:''}
         ${list.length?list.map(s=>`<div class="drow wide"><span class="pn">${esc(s.cls||'')}</span><span>${s.room?(/\d/.test(s.room)?'Room '+esc(s.room):esc(s.room))+', ':''}${esc(s.type.toLowerCase())}, for ${esc(s.requester)}${D.me.master&&VIEWDEPT==='All'&&s.dept?' ('+esc(s.dept)+')':''}</span><span class="cov">${coverText(s,past)}${fixBtn(s,m.date)}</span>${fixEditor(s)}</div>`).join('')
           :`<div class="dnone">Nothing to cover.</div>`}</div>`;
     }).join('');
@@ -2983,13 +3186,18 @@ document.addEventListener('click',e=>{
   else if(a==='dayfilter'){DAYFILTER=id;OPENVIEW='list';render();window.scrollTo(0,0);}
   else if(a==='clearfilter'){DAYFILTER='';render();}
   else if(a==='gocal'){TAB='open';OPENVIEW='calendar';DAYFILTER='';CLAIM=null;render();window.scrollTo(0,0);}
-  else if(a==='addday'){RQ.days.push(newDay());render();}
+  else if(a==='addday'){RQ.days.forEach(d=>{if(d.date) d.calOpen=false;}); RQ.days.push(newDay());render();}
+  else if(a==='pickdate'){const d=RQ.days[Number(id)]; setReqDate(d,arg); d.calOpen=false; render();}
+  else if(a==='outmode'){const d=RQ.days[Number(id)]; d.out=arg; if(arg==='some'&&!d.outP) d.outP=outPeriods(d,dayOf(d)); render();}
+  else if(a==='outp'){const d=RQ.days[Number(id)], p=Number(arg); d.outP=d.outP||[]; const k=d.outP.indexOf(p); if(k>-1) d.outP.splice(k,1); else d.outP.push(p); render();}
+  else if(a==='calmonth'){RQ.days[Number(id)].calMonth=arg; render();}
+  else if(a==='calopen'){RQ.days[Number(id)].calOpen=!!arg; render();}
   else if(a==='rmday'){RQ.days.splice(Number(id),1);render();}
   else if(a==='day'){const d=RQ.days[Number(id)]; d.day=arg; d.sel={}; render();}
   else if(a==='toggleP'){const [i,p]=splitKey(id), sel=RQ.days[i].sel; if(sel[p]) delete sel[p]; else sel[p]={type:'Teaching',notes:''}; render();}
   else if(a==='type'){const [i,p]=splitKey(id); RQ.days[i].sel[p].type=arg; render();}
   else if(a==='submit'){
-    const days=RQ.days.map(d=>({date:d.date,day:dayOf(d),slots:Object.keys(d.sel).map(p=>({period:Number(p),type:d.sel[p].type,notes:d.sel[p].notes,cover:d.sel[p].cover||''}))})).filter(d=>d.slots.length);
+    const days=RQ.days.map(d=>({date:d.date,day:dayOf(d),out:outValue(d,dayOf(d)),slots:Object.keys(d.sel).map(p=>({period:Number(p),type:d.sel[p].type,notes:d.sel[p].notes,cover:d.sel[p].cover||''}))})).filter(d=>d.slots.length);
     const total=days.reduce((n,d)=>n+d.slots.length,0);
     if(!days.length) return toast('Pick at least one period.',true);
     if(days.some(d=>!d.date)) return toast('Every day needs a date.',true);
@@ -3024,8 +3232,7 @@ document.addEventListener('change',e=>{
   if(f==='fixwho'){ if(FIX) FIX[ds.id]=e.target.value; return; }
   if(f==='pcover'){const [i,p]=splitKey(ds.id); if(RQ.days[i].sel[p]) RQ.days[i].sel[p].cover=e.target.value;}
   else if(f==='for'){RQ.forEmail=e.target.value; RQ.days.forEach(d=>{d.sel={};}); render();}
-  else if(f==='date'){const d=RQ.days[Number(ds.id)]; d.date=e.target.value; const c=D.calendar[d.date];
-    if(c&&c!=='No school'&&d.day!==c){d.day=c;d.sel={};} render();}
+  else if(f==='date'){const d=RQ.days[Number(ds.id)]; if(setReqDate(d,e.target.value)){d.calOpen=false; render();}}
   else if(f==='month'){REPORT_MONTH=e.target.value; REPORT=null; render();}
 });
 
@@ -3068,6 +3275,22 @@ function demoClear(){REPORT=null;DAYFILTER='';CLAIM=CLAIM||null;RQ={forEmail:'',
     // Act as the person the email was sent to, then show the confirm screen
     DEMO_USER=box.getAttribute('data-to'); sel.value=DEMO_USER;
     CLAIM={slot:decodeURIComponent(m[1]),kind:decodeURIComponent(m[2])}; demoClear(); panel.classList.remove('open'); load();
+  });
+  // The demo's office form is made up: show what the real form would open with, instead of opening it
+  var fp=document.getElementById('formpanel');
+  document.getElementById('formclose').addEventListener('click',function(){fp.classList.remove('open');});
+  document.addEventListener('click',function(e){
+    var a=e.target.closest&&e.target.closest('a.officeform'); if(!a||a.getAttribute('href').indexOf('forms.example')<0) return;
+    e.preventDefault();
+    var names={first:'Faculty Member First Name',last:'Faculty Member Last Name',dept:'Department',date:'Day out of School',cycle:'Cycle Day',out:'Period(s) out of the Building',subs:'Period(s) subs needed',notes:'Notes / Comments'};
+    var f=settings_().officeFields, byEntry={}; Object.keys(f).forEach(function(k){byEntry[f[k]]=k;});
+    var got={}; a.getAttribute('href').split('?')[1].split('&').forEach(function(kv){var p=kv.split('='), k=byEntry[p[0]]; if(k) (got[k]=got[k]||[]).push(decodeURIComponent(p[1]));});
+    document.getElementById('formlist').innerHTML='<table><tbody>'+Object.keys(names).map(function(k){
+      return '<tr><th style="text-align:left;vertical-align:top;padding:6px 12px 6px 0">'+names[k]+'</th><td style="padding:6px 0;white-space:pre-line">'+(got[k]?esc(got[k].join(k==='notes'?'':', ')):'<span class="meta">(left for the teacher)</span>')+'</td></tr>';}).join('')+
+      '<tr><th style="text-align:left;padding:6px 12px 6px 0">Reason for Absence</th><td><span class="meta">(left for the teacher)</span></td></tr>'+
+      '<tr><th style="text-align:left;padding:6px 12px 6px 0">Seating charts</th><td><span class="meta">(left for the teacher)</span></td></tr></tbody></table>'+
+      '<p class="hint" style="margin-top:12px">In the real tracker, this button opens the office’s own Google Form in a new tab with these answers filled in. Nothing is sent until the teacher presses Submit on the form.</p>';
+    fp.classList.add('open');
   });
   document.getElementById('digestbtn').addEventListener('click',function(){
     var n=dailyReminder(); demoAfterCall(); toast(n?'Digest sent to '+n+' people. Open Emails sent to read them.':'Nothing new for a digest right now.');
