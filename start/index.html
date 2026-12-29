@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Choose your Claude adventure</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rokkitt:wght@600;700&family=Source+Sans+3:wght@400;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1c0d12);--ink:light-dark(#2a1218,#f8ebe4);--mar:#6d1a2d;--gold:#f0bd45;--soft:light-dark(#fbf1d9,#34161f);--line:light-dark(#d9c3b0,#6b3b48);--link:light-dark(#6d1a2d,#f0bd45)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 "Source Sans 3",Verdana,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Rokkitt,Georgia,serif;line-height:1.05;margin:0}
+h1{font-size:clamp(34px,6vw,52px)}h2{font-size:clamp(28px,4vw,38px)}h3{font-size:23px}
+p{margin:.5em 0;max-width:66ch}a{color:var(--link)}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}.in{max-width:1000px;margin:auto}
+.top{background:var(--mar);color:#fff}
+.doors{display:grid;grid-template-columns:1fr 1fr;gap:clamp(14px,4vw,48px);margin-top:28px;align-items:end;border-bottom:10px solid #4a0f1d}
+.door{display:block;color:#2a1218;text-decoration:none;background:var(--gold);border:10px solid #fff;border-bottom:0;padding:clamp(14px,3vw,28px);min-height:300px;position:relative}
+.door.two{background:#fff;border-color:var(--gold)}
+.door::after{content:"";position:absolute;right:12px;top:58%;width:18px;height:18px;border-radius:50%;background:var(--mar)}
+.door b{display:block;font:700 clamp(24px,4vw,36px)/1.05 Rokkitt,Georgia,serif;margin-bottom:10px}
+.door span{display:block;padding-right:22px}.door i{font-style:normal;font-weight:700;display:block;margin-top:12px;padding-right:22px}
+.door:hover b,.door[aria-current=true] b{text-decoration:underline;text-decoration-thickness:4px;text-underline-offset:5px}
+ol{padding-left:1.4em}li{margin:.7em 0;padding-left:.3em;max-width:66ch}li::marker{font-weight:700;color:var(--link)}
+.path{margin-bottom:0}pre{white-space:pre-wrap;background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:18px;font:15px/1.5 "Source Sans 3",Verdana,sans-serif;max-height:300px;overflow:auto;margin:12px 0}
+button{font:700 17px "Source Sans 3",Verdana,sans-serif;min-height:46px;padding:8px 20px;border-radius:6px;cursor:pointer;border:2px solid var(--link);background:transparent;color:var(--ink)}
+.copy{background:var(--mar);color:#fff;border-color:var(--gold)}
+:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.chips [aria-pressed=true]{background:var(--gold);color:#2a1218;border-color:var(--gold)}
+.alt{background:var(--soft)}ul{padding-left:1.2em}
+@media(max-width:480px){.door{border-width:7px;border-bottom:0;font-size:15px;min-height:290px}}
+</style></head><body>
+<header class="band top"><div class="in"><p><a href="../" style="color:#fff">All tools</a></p>
+<h1>Choose your Claude adventure</h1>
+<p>Either way, Claude interviews you first, then builds something for your job. You don't write any code.</p>
+<nav class="doors">
+<a class="door" href="#easy"><b>Nice and easy</b><span>A normal chat, like ChatGPT. Paste one prompt and answer a few questions.</span><i>Best if you're new to this</i></a>
+<a class="door two" href="#folder"><b>More powerful</b><span>Claude works in a folder on your laptop, remembers your setup and saves files there.</span><i>Best if you already use AI chats</i></a>
+</nav></div></header>
+<main>
+<section class="band path" id="easy-view"><div class="in"><h2>Nice and easy</h2>
+<ol><li>Go to <a href="https://claude.ai">claude.ai</a> and sign in or make an account. Verified US K-12 teachers can get <a href="https://claude.com/solutions/teachers">Claude for Teachers</a> free.</li>
+<li>Copy the prompt below, paste it into a new chat and send it.</li>
+<li>Answer the questions. Short answers are fine, and so is "not sure."</li>
+<li>Try what Claude makes, then tell it what to change, in plain words.</li></ol>
+<button class="copy" data-for="p1">Copy the prompt</button><pre id="p1" tabindex="0"></pre></div></section>
+<section class="band path" id="folder-view"><div class="in"><h2>More powerful</h2>
+<ol><li>On your phone right now? Send yourself this page and open it on your laptop. Then get the app at <a href="https://claude.com/download">claude.com/download</a> and sign in. Folders need a paid plan or Claude for Teachers.</li>
+<li>In Documents, make a new, empty folder called <b>Claude Work</b>. Claude can only see folders you add, so keep student records out of it.</li>
+<li>In Claude, start a new chat. Click <b>+</b> in the message box, then <b>Add folder</b>, and choose Claude Work. If you see "Chat" and "Cowork," pick Cowork first.</li>
+<li>Copy the prompt below, paste it in and send it. Claude interviews you and sets up the folder.</li>
+<li>Next time, add the same folder and just ask. Claude reads your setup first.</li></ol>
+<button class="copy" data-for="p2">Copy the prompt</button><pre id="p2" tabindex="0"></pre></div></section>
+<section class="band alt"><div class="in"><h2>What could you ask for?</h2><p>Pick your area for a few ideas.</p><div class="chips" id="chips"></div><ul id="ideas" aria-live="polite"></ul></div></section>
+<section class="band"><div class="in"><h2>Getting it to students</h2>
+<p><b>Don't send students a Claude link.</b> Those are blocked on student devices. Put the page in OnCampus instead.</p>
+<ol><li>Tell Claude: "Give me the whole page as one block of code I can copy." You don't need to read it.</li><li>In OnCampus, open or make a <b>Topic</b> for your class and add an <b>Embed</b> item.</li><li>Paste the code in and save.</li><li>Check it on a student iPad before class.</li></ol>
+<p>Prefer Google Sites? Paste the same code into a <b>Full page embed</b>. When you publish, sharing with "the organization" may leave students out, because their accounts are on a separate domain. Choose <b>Public</b> if it's offered.</p>
+<p>Either way, leave out student names, grades and answer keys.</p></div></section>
+<section class="band alt" id="website-view"><div class="in"><h2>Want your own website later?</h2>
+<p>You don't need this to get started. If you end up with a pile of pages, GitHub is a free service that can keep them all on one website, with one link for students.</p>
+<p>Mike had never used GitHub. AI chats walked him through the setup, and Claude can do the same for you. Copy this prompt, or come talk to Mike.</p>
+<button class="copy" data-for="p3">Copy the prompt</button><pre id="p3" tabindex="0"></pre></div></section>
+</main><footer class="band" style="padding-block:22px"><div class="in">Created by M. Lucki - Science Department. Built by Claude. AMDG</div></footer>
+<script>{
+const core=`You're helping me, a high school staff member, build something useful for my job. I'm not a programmer, so use plain language and never ask me to write or edit code.
+
+INTERVIEW ME FIRST. Ask one question at a time, with a few choices I can pick from when that helps. Skip anything I've already answered, and accept "not sure." Find out:
+1. My role: teacher, counselor, coach, program director or something else, and my department.
+2. What I teach or run, and who it's for. If I don't teach a class, skip the classroom questions.
+3. What I wish existed: a task that eats my time, or something people always get stuck on. If I can't think of one, suggest three ideas that fit my role.
+4. Where it will be used: student iPads, a projector, my own laptop or on paper.
+5. Anything I already have that you should work from, like a worksheet, slides or a schedule.
+6. How it should look, and anything to avoid.
+
+THEN BUILD ONE THING. Tell me your plan in two or three sentences and wait for my OK. Make one small working version, not a whole set. Then ask what I'd change.
+
+RULES
+- This is for the teacher's work. Don't suggest having students use a chatbot.
+- Student pages must work by touch on an iPad, with large buttons and readable text. Say "tap," not "click."
+- Put everything in one page that needs no other websites. Students can't open Claude links, so when I ask, give me the whole page as one block of code I can paste into OnCampus or Google Sites.
+- Our school colors are maroon and gold. Use them as small accents only.
+- Never ask for student names, grades, health details or other private records. If I paste some, tell me to take them out.
+- Check your facts and answers. Tell me what I should double-check before using it.
+- If you make a quiz or worksheet, keep the answer key separate from the student version.`;
+document.getElementById('p1').textContent=core+`
+
+WHEN I'M HAPPY WITH IT, write a short "About me" summary of my answers that I can save and paste into my next chat, so I don't have to repeat the interview.
+
+Start now with your first question.`;
+document.getElementById('p2').textContent=core+`
+
+SET UP MY FOLDER. I've added a folder from my computer. After the interview and before you build:
+- Save my answers in "about-me.md."
+- Save the rules above, plus my preferences, in "CLAUDE.md." Start it with: "Read about-me.md before making anything."
+- Make a "my-materials" folder for finished work and a "source-files" folder for things I give you.
+- Keep a simple page called "my-materials/index.html" that links to everything you've made.
+Show me what you set up, in two or three sentences. Never change or delete a file of mine without asking first. When I tell you something new about how I like things, add it to about-me.md.
+
+Start now with your first question.`;
+document.getElementById('p3').textContent=`I'm a teacher, not a programmer, and I've never used GitHub. I have some web pages Claude made for my classes, and I'd like them all on one free website I can link students to.
+
+First, explain in a few plain sentences what GitHub is, what it would do for me and whether I really need it. Ask me what I have and which computer I use.
+
+If it makes sense, walk me through the setup one step at a time. Tell me exactly what to click, and wait for me to say it worked before the next step. If I get stuck, I'll describe my screen or send a screenshot.
+
+Remind me that a free site is public, so student information and answer keys stay off it. Never ask me for my password.`;
+const ideas={
+"Science":["A simulation of the quiz question most students missed, with sliders","A self-checking practice page with a hint for each common mistake","A pre-lab page so students arrive knowing the setup"],
+"World Languages":["A verb practice page that explains each wrong ending","A tap-to-match vocab game built from this week's list","A menu or map scene students describe out loud with a partner"],
+"Fine Arts":["A rehearsal planner that shows who is needed for each scene","A critique page that walks students through describing an artwork","A color or composition explorer to use on the projector"],
+"Social Studies and business":["A supply and demand simulation students can push around","A timeline students put in order, with feedback","A monthly budget challenge with surprise expenses"],
+"Math":["A graph explorer with sliders for each coefficient","A practice page that shows the next step only when asked","A set of warm-ups from last week's trouble spots"],
+"Theology":["A guided reflection page for a reading I choose","A case study where students weigh choices, with discussion prompts","A side-by-side comparison of two traditions or texts"],
+"Counseling":["A college application checklist with my deadlines","A one-page guide to a process families always ask about","A course planning worksheet students fill in on their own"],
+"Programs and leadership":["An event planning checklist that counts back from the date","A sign-up and rotation planner, with no student data in it","A one-page explainer for families"],
+"Something else":["\"Here's a task I do every week. What could make it faster?\"","\"Turn this handout into a page people can use on a phone\"","\"Ask me about my job, then suggest three things to build\""]};
+const chips=document.getElementById('chips'),list=document.getElementById('ideas');
+const pick=k=>{list.replaceChildren(...ideas[k].map(t=>{const li=document.createElement('li');li.textContent=t;return li}));for(const b of chips.children)b.setAttribute('aria-pressed',b.textContent===k)};
+for(const k in ideas){const b=document.createElement('button');b.type='button';b.textContent=k;b.onclick=()=>pick(k);chips.append(b)}
+pick('Science');
+for(const b of document.querySelectorAll('.copy'))b.onclick=async()=>{const p=document.getElementById(b.dataset.for);let ok=true;try{await navigator.clipboard.writeText(p.textContent)}catch(e){ok=false;const r=document.createRange();r.selectNodeContents(p);const s=getSelection();s.removeAllRanges();s.addRange(r)}
+b.textContent=ok?'Copied. Now paste it into Claude':'Selected. Now copy it';setTimeout(()=>b.textContent='Copy the prompt',4000)};
+const show=scroll=>{const f=location.hash==='#folder';document.getElementById('easy-view').hidden=f;document.getElementById('folder-view').hidden=!f;document.querySelectorAll('.door').forEach((d,i)=>d.setAttribute('aria-current',(i===1)===f));if(scroll&&/^#(easy|folder)$/.test(location.hash))document.getElementById(f?'folder-view':'easy-view').scrollIntoView()};
+document.querySelectorAll('.door').forEach(d=>d.addEventListener('click',e=>{if(location.hash===d.getAttribute('href')){e.preventDefault();show(true)}}));
+addEventListener('hashchange',()=>show(true));show(true);
+}</script></body></html>
